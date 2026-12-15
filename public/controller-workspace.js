@@ -20,6 +20,11 @@ preferenceDialog.setAttribute('aria-labelledby', 'controller-preferences-title')
 document.body.append(preferenceDialog);
 preferenceDialog.querySelectorAll('[data-theme-choice="aurora"],[data-theme-choice="ember"],.theme-save-row,.theme-color-fields,#save-custom-theme,#theme-status').forEach((element) => element.remove());
 preferenceDialog.querySelector('.theme-section>.small-copy').textContent = 'Choose a dark or light control desk.';
+preferenceDialog.querySelector('form').insertAdjacentHTML('beforeend', '<section class="preference-section experimental-tools-section" aria-labelledby="experimental-tools-title"><h3 id="experimental-tools-title">Experimental Beta Tools</h3><p class="small-copy">Optional live DJ input. Audio is analyzed in this browser; raw audio is never uploaded, broadcast, or saved.</p><label class="preference-switch"><span><strong>Enable live audio reactions</strong><small>Off by default. Enabling does not start the microphone; start it below when the show is running.</small></span><input id="live-audio-opt-in" type="checkbox"><i aria-hidden="true"></i></label><div class="live-audio-controls"><label for="live-audio-device">USB mixer / audio input<select id="live-audio-device"><option value="">Default input</option></select></label><div><button id="live-audio-refresh" class="button button-secondary" type="button">Refresh inputs</button><button id="live-audio-start" class="button button-primary" type="button" disabled>Start live reactions</button><button id="live-audio-stop" class="button button-quiet" type="button" disabled>Stop</button></div><p id="live-audio-status" class="small-copy" role="status" aria-live="polite">Off. Select an input and opt in to use this experimental feature.</p></div></section>');
+const liveAudioControls = preferenceDialog.querySelector('.live-audio-controls');
+preferenceDialog.querySelector('#live-audio-opt-in').previousElementSibling.querySelector('small').textContent = 'Off by default. Enabling does not start capture; start explicitly while the show is running.';
+liveAudioControls.insertAdjacentHTML('afterbegin', '<label for="live-audio-source">Audio source<select id="live-audio-source"><option value="device">USB / microphone input</option><option value="display">Browser tab, window, or system audio</option></select></label>');
+liveAudioControls.insertAdjacentHTML('beforeend', '<p id="live-audio-display-hint" class="small-copy" hidden>The browser will ask what to capture. LightSync immediately discards the required video track; display pixels are never shown, sent, or saved. The browser or operating system may not provide audio for every choice.</p>');
 const contextMenu = document.createElement('div');
 contextMenu.className = 'workspace-context-menu hidden';
 contextMenu.setAttribute('role', 'menu');
@@ -575,7 +580,7 @@ function setPerformanceMode(enabled) {
 
 setupRoots();
 try { setTheme(localStorage.getItem(THEME_KEY) || 'dark'); setPerformanceMode(localStorage.getItem(PERFORMANCE_KEY) === 'reduced'); setWorkspaceMode(localStorage.getItem(WORKSPACE_MODE_KEY) || 'tabs'); } catch { setTheme('dark'); setPerformanceMode(false); setWorkspaceMode('tabs'); }
-prefsButton?.addEventListener('click', () => { renderWindowSettings(); preferenceDialog.showModal(); });
+prefsButton?.addEventListener('click', () => { renderWindowSettings(); preferenceDialog.showModal(); document.dispatchEvent(new CustomEvent('lightsync:preferences-open')); });
 renderWorkspacePresets();
 preferenceDialog.querySelector('#save-workspace-layout').addEventListener('click', saveWorkspacePreset);
 preferenceDialog.querySelector('#load-workspace-layout').addEventListener('click', loadWorkspacePreset);

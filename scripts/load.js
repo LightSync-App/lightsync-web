@@ -114,6 +114,22 @@ async function run(count) {
     const effectDeadline = Date.now() + 15000;
     while (Date.now() < effectDeadline && effectTimes.some((value) => value === null)) await delay(20);
     const effectLatency = effectTimes.filter((value) => value !== null).map((value) => value - effectStart);
+    const liveAudioUpdates = 5, liveAudioSentAt = [], liveAudioLatencies = Array.from({ length: liveAudioUpdates }, () => new Array(success).fill(null));
+    successfulClients.forEach((ws, index) => ws.on('message', (raw) => {
+      try {
+        const message = JSON.parse(raw.toString()), updateIndex = message.sequence - 1;
+        if (message.type === 'live-audio' && Number.isSafeInteger(updateIndex) && updateIndex >= 0 && updateIndex < liveAudioUpdates && liveAudioLatencies[updateIndex][index] === null) {
+          liveAudioLatencies[updateIndex][index] = performance.now() - liveAudioSentAt[updateIndex];
+        }
+      } catch { /* malformed frame */ }
+    }));
+    for (let index = 0; index < liveAudioUpdates; index++) {
+      if (index) await delay(220);
+      liveAudioSentAt.push(performance.now());
+      operator.send(JSON.stringify({ type: 'live-audio', bass: (index * 3) % 16, mid: (index * 5) % 16, treble: (index * 7) % 16, beatAt: performance.now(), periodMs: 500, beatLocked: true }));
+    }
+    const liveAudioDeadline = Date.now() + 15000;
+    while (Date.now() < liveAudioDeadline && liveAudioLatencies.some((batch) => batch.some((value) => value === null))) await delay(20);
     const blackoutWaits = successfulClients.map((ws) => ws.waitFor((m) => m.type === 'blackout', 15000).then(() => performance.now() - blackoutStart, () => null));
     const blackoutStart = performance.now();
     operator.send(JSON.stringify({ type: 'command', command: 'blackout', commandId: 6 }));
@@ -130,11 +146,16 @@ async function run(count) {
       cueFanout: { delivered: cueLatency.length, p50Ms: percentile(cueLatency, .5), p95Ms: percentile(cueLatency, .95), p99Ms: percentile(cueLatency, .99) },
       audienceJoin: { confirmed: joinedCount, durationMs: audienceJoinMs },
       activeEffectFanout: { delivered: effectLatency.length, p50Ms: percentile(effectLatency, .5), p95Ms: percentile(effectLatency, .95), p99Ms: percentile(effectLatency, .99) },
+      liveAudioFanout: { updates: liveAudioUpdates, delivered: liveAudioLatencies.flat().filter((value) => value !== null).length, expected: liveAudioUpdates * success, missing: liveAudioLatencies.flat().filter((value) => value === null).length, p50Ms: percentile(liveAudioLatencies.flat().filter((value) => value !== null), .5), p95Ms: percentile(liveAudioLatencies.flat().filter((value) => value !== null), .95), targetP95Ms: 200, pendingRecipientsAfterBlackout: health.liveAudio.pendingAudienceRecipients, maxBufferedBytesAfterBlackout: health.liveAudio.maxBufferedBytes },
       blackoutFanout: { delivered: blackout.filter((v) => v !== null).length, p95Ms: percentile(blackout.filter((v) => v !== null), .95) },
       server: { rssMiB: Number((health.process.rssBytes / 1024 / 1024).toFixed(2)), cpuUserMs: Number((cpuUserMicros / 1000).toFixed(2)), cpuSystemMs: Number((cpuSystemMicros / 1000).toFixed(2)), cpuPercentOneCore: Number((((cpuUserMicros + cpuSystemMicros) / (serverWallMs * 1000)) * 100).toFixed(2)), eventLoopDelayMeanMs: Number(health.process.eventLoopDelayMeanMs.toFixed(2)), eventLoopDelayMaxMs: Number(health.process.eventLoopDelayMaxMs.toFixed(2)) },
-      methodology: 'localhost, one room, simultaneous WebSocket join burst, clock sync, sync confirmation, show start, active heartbeat effect state, and emergency blackout; no TLS, proxy, Wi-Fi, torch hardware, upload, or mobile-browser load.'
+      methodology: 'localhost, one room, simultaneous WebSocket join burst, clock sync, sync confirmation, show start, five 220 ms-spaced live-audio updates, and emergency blackout; no TLS, proxy, Wi-Fi, torch hardware, upload, or mobile-browser load.'
     };
     console.log(JSON.stringify(result));
+    const liveAudioP95 = percentile(liveAudioLatencies.flat().filter((value) => value !== null), .95);
+    if (count >= 1000 && (liveAudioLatencies.flat().some((value) => value === null) || liveAudioP95 > 200 || health.liveAudio.pendingAudienceRecipients !== 0)) {
+      throw new Error(`1,000-recipient live-audio release gate missed: p95=${liveAudioP95}ms, pending=${health.liveAudio.pendingAudienceRecipients}`);
+    }
   } finally {
     for (const ws of [...clients, operator].filter(Boolean)) { try { ws.close(); } catch { /* already closed */ } }
     child.kill();
