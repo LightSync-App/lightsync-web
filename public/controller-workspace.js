@@ -15,6 +15,8 @@ preferenceDialog.className = 'controller-preferences-dialog';
 preferenceDialog.setAttribute('aria-labelledby', 'controller-preferences-title');
   preferenceDialog.innerHTML = '<form method="dialog"><header><div><div class="eyebrow">PRODUCTION DESK</div><h2 id="controller-preferences-title">Control desk settings</h2></div><button class="square-icon" value="close" aria-label="Close preferences"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m18 6-12 12M6 6l12 12"/></svg></button></header><p class="preferences-copy">Tune your production workspace. Layout and appearance stay saved on this device.</p><section class="preference-section workspace-layout-section"><h3>Saved workspace layouts</h3><p class="small-copy">Save window positions, sizes, visibility and arrangement for reuse on another show.</p><div class="workspace-layout-save-row"><input id="workspace-layout-name" maxlength="40" placeholder="Name this layout" aria-label="Workspace layout name"><button id="save-workspace-layout" class="button button-secondary" type="button">Save current</button></div><div class="workspace-layout-load-row"><select id="workspace-layout-select" aria-label="Saved workspace layouts"><option value="">No saved layouts</option></select><button id="load-workspace-layout" class="button button-secondary" type="button" disabled>Load</button><button id="delete-workspace-layout" class="button button-quiet" type="button" disabled>Delete</button></div><p id="workspace-layout-status" class="small-copy" aria-live="polite"></p></section><section class="preference-section theme-section"><h3>Theme</h3><p class="small-copy">Pick a palette or save your own colors for this browser.</p><div class="preference-choice-row"><button type="button" data-theme-choice="dark">Dark</button><button type="button" data-theme-choice="light">Light</button><button type="button" data-theme-choice="aurora">Aurora</button><button type="button" data-theme-choice="ember">Ember</button></div><div class="theme-save-row"><input id="custom-theme-name" maxlength="32" placeholder="Name a theme" aria-label="Custom theme name"><select id="saved-theme-select" aria-label="Saved custom themes"><option value="">Saved themes</option></select><button id="load-custom-theme" class="button button-secondary" type="button" disabled>Use</button><button id="delete-custom-theme" class="button button-quiet" type="button" disabled>Delete</button></div><div class="theme-color-fields"><label>Background<input data-theme-color="bg" type="color" value="#090909"></label><label>Panel<input data-theme-color="panel" type="color" value="#111110"></label><label>Raised<input data-theme-color="raised" type="color" value="#191917"></label><label>Lines<input data-theme-color="line" type="color" value="#363632"></label><label>Text<input data-theme-color="text" type="color" value="#f2f1ec"></label><label>Accent<input data-theme-color="action" type="color" value="#b8a8ff"></label></div><button id="save-custom-theme" class="button button-secondary" type="button">Save custom theme</button><p id="theme-status" class="small-copy" aria-live="polite"></p></section><section class="preference-section"><h3>Workspace layout</h3><p class="small-copy">Choose a step-by-step flow or keep every control on one scrollable desk.</p><div class="preference-choice-row"><button type="button" data-workspace-mode="tabs">Tabbed workflow</button><button type="button" data-workspace-mode="all">Full desk</button></div></section><section class="preference-section"><label class="preference-switch"><span><strong>Performance mode</strong><small>Reduce background movement and interface transitions.</small></span><input id="performance-mode" type="checkbox"><i aria-hidden="true"></i></label></section><section class="preference-section"><h3>Workspace windows</h3><div class="workspace-window-list"></div><button class="button button-secondary restore-all" type="button">Restore all windows</button><button class="button button-quiet reset-layout" type="button">Reset layout and preferences</button></section></form>';
 document.body.append(preferenceDialog);
+preferenceDialog.querySelectorAll('[data-theme-choice="aurora"],[data-theme-choice="ember"],.theme-save-row,.theme-color-fields,#save-custom-theme,#theme-status').forEach((element) => element.remove());
+preferenceDialog.querySelector('.theme-section>.small-copy').textContent = 'Choose a dark or light control desk.';
 const contextMenu = document.createElement('div');
 contextMenu.className = 'workspace-context-menu hidden';
 contextMenu.setAttribute('role', 'menu');
@@ -601,28 +603,13 @@ function deleteWorkspacePreset() {
   try { localStorage.setItem(LAYOUT_PRESETS_KEY, JSON.stringify(workspacePresets)); } catch {}
   renderWorkspacePresets(); preferenceDialog.querySelector('#workspace-layout-status').textContent = 'Saved layout deleted.';
 }
-const CUSTOM_THEMES_KEY = 'lightsync.controller.custom-themes.v1';
-const CUSTOM_THEME_VARS = ['bg', 'panel', 'raised', 'line', 'text', 'action'];
-const readCustomThemes = () => { try { const list = JSON.parse(localStorage.getItem(CUSTOM_THEMES_KEY) || '[]'); return Array.isArray(list) ? list.filter((item) => item && typeof item.id === 'string' && typeof item.name === 'string' && item.name.length <= 32 && CUSTOM_THEME_VARS.every((key) => /^#[\da-f]{6}$/i.test(item.colors?.[key] || ''))).slice(0, 12) : []; } catch { return []; } };
-let customThemes = readCustomThemes();
-function renderCustomThemes(selected = '') {
-  const select = preferenceDialog.querySelector('#saved-theme-select'); if (!select) return;
-  select.replaceChildren(new Option('Saved themes', ''), ...customThemes.map((theme) => new Option(theme.name, theme.id)));
-  if (customThemes.some((theme) => theme.id === selected)) select.value = selected;
-  preferenceDialog.querySelector('#load-custom-theme').disabled = !select.value;
-  preferenceDialog.querySelector('#delete-custom-theme').disabled = !select.value;
-}
 function setTheme(theme) {
   const body = document.body;
-  const custom = customThemes.find((item) => item.id === theme);
-  const preset = ['dark', 'light', 'aurora', 'ember'].includes(theme) ? theme : 'dark';
-  body.dataset.theme = custom ? 'custom' : preset;
-  for (const key of CUSTOM_THEME_VARS) body.style.removeProperty(`--desk-${key}`);
-  if (custom) for (const key of CUSTOM_THEME_VARS) body.style.setProperty(`--desk-${key}`, custom.colors[key]);
-  try { localStorage.setItem(THEME_KEY, custom ? custom.id : preset); } catch {}
+  const preset = ['dark', 'light'].includes(theme) ? theme : 'dark';
+  body.dataset.theme = preset;
+  try { localStorage.setItem(THEME_KEY, preset); } catch {}
   preferenceDialog.querySelectorAll('[data-theme-choice]').forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.themeChoice === preset)));
-  if (custom) { preferenceDialog.querySelectorAll('[data-theme-choice]').forEach((button) => button.setAttribute('aria-pressed', 'false')); renderCustomThemes(custom.id); }
-  const meta = document.querySelector('meta[name="theme-color"]'); if (meta) meta.content = custom?.colors.bg || (preset === 'light' ? '#f2f1ec' : preset === 'ember' ? '#1a0d09' : preset === 'aurora' ? '#0d1020' : '#090909');
+  const meta = document.querySelector('meta[name="theme-color"]'); if (meta) meta.content = preset === 'light' ? '#f2f1ec' : '#090909';
   window.dispatchEvent(new Event('crowdsync:theme'));
 }
 function setWorkspaceMode(mode){if(!['tabs','all'].includes(mode))return;document.body.dataset.workspaceMode=mode;try{localStorage.setItem(WORKSPACE_MODE_KEY,mode)}catch{}preferenceDialog.querySelectorAll('[data-workspace-mode]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.workspaceMode===mode)));document.dispatchEvent(new Event('crowdsync:workspace-mode'))}
@@ -642,28 +629,6 @@ preferenceDialog.querySelector('#delete-workspace-layout').addEventListener('cli
 preferenceDialog.querySelector('#workspace-layout-select').addEventListener('change', () => renderWorkspacePresets(preferenceDialog.querySelector('#workspace-layout-select').value));
 preferenceDialog.querySelectorAll('[data-workspace-mode]').forEach((button) => button.addEventListener('click', () => setWorkspaceMode(button.dataset.workspaceMode)));
 preferenceDialog.querySelectorAll('[data-theme-choice]').forEach((button) => button.addEventListener('click', () => setTheme(button.dataset.themeChoice)));
-renderCustomThemes();
-preferenceDialog.querySelector('#saved-theme-select').addEventListener('change', () => renderCustomThemes(preferenceDialog.querySelector('#saved-theme-select').value));
-preferenceDialog.querySelector('#load-custom-theme').addEventListener('click', () => setTheme(preferenceDialog.querySelector('#saved-theme-select').value));
-preferenceDialog.querySelector('#save-custom-theme').addEventListener('click', () => {
-  const nameInput = preferenceDialog.querySelector('#custom-theme-name'), name = nameInput.value.trim().slice(0, 32);
-  const status = preferenceDialog.querySelector('#theme-status');
-  if (!name) { status.textContent = 'Enter a name for your theme.'; nameInput.focus(); return; }
-  const colors = Object.fromEntries([...preferenceDialog.querySelectorAll('[data-theme-color]')].map((input) => [input.dataset.themeColor, input.value]));
-  const id = `theme-${globalThis.crypto?.randomUUID?.() || Date.now().toString(36)}`;
-  customThemes = [{ id, name, colors }, ...customThemes.filter((item) => item.name.toLocaleLowerCase() !== name.toLocaleLowerCase())].slice(0, 12);
-  try { localStorage.setItem(CUSTOM_THEMES_KEY, JSON.stringify(customThemes)); nameInput.value = ''; renderCustomThemes(id); setTheme(id); status.textContent = `“${name}” saved and applied.`; }
-  catch { status.textContent = 'This browser could not save the theme.'; }
-});
-preferenceDialog.querySelector('#delete-custom-theme').addEventListener('click', () => {
-  const select = preferenceDialog.querySelector('#saved-theme-select'), id = select.value;
-  if (!id) return;
-  customThemes = customThemes.filter((item) => item.id !== id);
-  try { localStorage.setItem(CUSTOM_THEMES_KEY, JSON.stringify(customThemes)); } catch {}
-  renderCustomThemes();
-  if (localStorage.getItem(THEME_KEY) === id) setTheme('dark');
-  preferenceDialog.querySelector('#theme-status').textContent = 'Saved theme deleted.';
-});
 preferenceDialog.querySelector('#performance-mode').addEventListener('change', (event) => setPerformanceMode(event.target.checked));
 preferenceDialog.querySelector('.restore-all').addEventListener('click', restoreWindows);
 preferenceDialog.querySelector('.reset-layout').addEventListener('click', () => {

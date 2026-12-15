@@ -41,6 +41,7 @@
 
       <h2>2. Browser storage and cookies</h2>
       <p>Neon Auth manages essential sign-in session storage and cookies. LightSync does not set advertising or analytics cookies. The browser may also store controller preferences and cue sheets in local storage, and room/session information in session storage. Session storage is generally cleared when the tab or browser session ends; local storage remains until it is cleared in the browser’s settings. The controller token and audience reconnect token are access credentials; do not share them or use a device you do not trust.</p>
+      <p>Operators may optionally hold Settings for one second during a show to record diagnostics in that browser tab. The capture contains timestamps, connection changes, clock samples, aggregate audience and waiting counts, show-state changes, and sanitized activity messages. It remains in tab memory and is downloaded as a JSON file only after End Show or Sign Out and End Show successfully closes the room. It is not uploaded to LightSync. The report excludes room codes, credentials, names, IP addresses, and device identifiers. Refreshing the page discards an unsaved recording.</p>
 
       <h2>3. How we use information</h2>
       <ul>
