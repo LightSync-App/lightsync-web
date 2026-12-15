@@ -3,12 +3,19 @@ import { readVerifiedAuth, verifyEmailOtp } from './auth-session.js';
 import { lucide } from './lucide.js';
 
 const $=(selector)=>document.querySelector(selector);
-let authClient=null,authMode='signin',verificationEmail='',initialNotice='';
+let authClient=null,authMode='signin',verificationEmail='',initialNotice='',navigatingToHost=false;
+const loginCheckStartedAt=performance.now();
+const loginCheckMinimumMs=2000;
+const loginCheckTransitionDurationMs=260;
 const THEME_KEY='crowdsync.controller.theme.v1';
 const LEGACY_THEME_KEY='crowdsync.home.theme';
 const HOST_LOGIN_INTRO_KEY='lightsync.host-login-intro.v1';
+const LOGIN_CHECK_TRANSITION_KEY='lightsync.login-check-transition.v1';
 function setHostLoginIntroPending(pending){
   try{if(pending)sessionStorage.setItem(HOST_LOGIN_INTRO_KEY,'1');else sessionStorage.removeItem(HOST_LOGIN_INTRO_KEY)}catch{}
+}
+function setLoginCheckTransitionPending(){
+  try{sessionStorage.setItem(LOGIN_CHECK_TRANSITION_KEY,'1')}catch{}
 }
 function setTheme(theme){
   document.body.dataset.theme=theme;
@@ -44,6 +51,37 @@ function showVerification(email){
   $('#verify-email-form').classList.remove('hidden');
   $('#auth-message').textContent=`Enter the verification code sent to ${email}.`;
 }
+async function fadeLoginCheckOut(){
+  if(window.matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  const accountCheck=$('#login-account-check');
+  document.documentElement.classList.add('login-check-exit');
+  await new Promise(resolve=>{
+    let timeout;
+    const finish=()=>{
+      clearTimeout(timeout);
+      accountCheck.removeEventListener('transitionend',onTransitionEnd);
+      resolve();
+    };
+    const onTransitionEnd=event=>{
+      if(event.target===accountCheck&&event.propertyName==='opacity')finish();
+    };
+    accountCheck.addEventListener('transitionend',onTransitionEnd);
+    timeout=setTimeout(finish,loginCheckTransitionDurationMs+80);
+  });
+}
+async function revealLoginPage(){
+  const accountCheck=$('#login-account-check'),loginPage=$('#login-page'),root=document.documentElement;
+  accountCheck.setAttribute('aria-busy','false');
+  loginPage.hidden=false;
+  await fadeLoginCheckOut();
+  accountCheck.hidden=true;
+  root.classList.remove('login-checking','login-check-exit');
+}
+async function waitForLoginCheckAnimation(){
+  if(window.matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+  const remaining=loginCheckMinimumMs-(performance.now()-loginCheckStartedAt);
+  if(remaining>0)await new Promise(resolve=>setTimeout(resolve,remaining));
+}
 async function requireAuthClient(){
   if(authClient)return authClient;
   const response=await fetch('/api/auth/config',{cache:'no-store'});
@@ -59,7 +97,7 @@ function showSignInPrompt(emailVerified){
   setAuthMode('signin');
   $('#auth-message').textContent=emailVerified?'Your email is verified. Sign in to continue.':'We could not confirm your sign-in. Please sign in again.';
 }
-async function redirectIfSignedIn({promptSignIn=false,emailVerified=false,showIntro=false}={}){
+async function redirectIfSignedIn({promptSignIn=false,emailVerified=false,showIntro=false,waitForCheck=false}={}){
   const client=await requireAuthClient();
   const auth=await readVerifiedAuth(client);
   if(auth.status==='unverified'){showVerification(auth.user.email||'');return false}
@@ -74,14 +112,20 @@ async function redirectIfSignedIn({promptSignIn=false,emailVerified=false,showIn
     if(promptSignIn)showSignInPrompt(emailVerified);
     return false;
   }
+  if(waitForCheck){
+    await waitForLoginCheckAnimation();
+    await fadeLoginCheckOut();
+    if(!window.matchMedia('(prefers-reduced-motion: reduce)').matches)setLoginCheckTransitionPending();
+  }
   if(showIntro)setHostLoginIntroPending(true);
+  navigatingToHost=true;
   location.replace('/host');
   return true;
 }
 async function initialize(){
   try{
     await requireAuthClient();
-    const signedIn=await redirectIfSignedIn();
+    const signedIn=await redirectIfSignedIn({waitForCheck:true});
     if(signedIn)return;
     if($('#verify-email-form').classList.contains('hidden')){
       $('#auth-options').classList.remove('hidden');
@@ -91,6 +135,11 @@ async function initialize(){
     $('#auth-options').classList.add('hidden');
     $('#verify-email-form').classList.add('hidden');
     $('#auth-message').textContent=authFailureMessage(error,'Managed sign-in is temporarily unavailable. Check your connection and try again shortly.');
+  }finally{
+    if(!navigatingToHost){
+      await waitForLoginCheckAnimation();
+      revealLoginPage();
+    }
   }
 }
 async function submitAccountAuth(event){
