@@ -1,9 +1,14 @@
 const SAVED_COLORS_KEY = 'lightsync.saved-colors.v1';
-const MAX_SAVED_COLORS = 14;
+const MAX_SAVED_COLORS = 7;
 const DEFAULT_COLORS = ['#F04449', '#FF7417', '#FFC21A', '#35D879', '#21CBB7', '#3D82F6', '#665DF2', '#EA4898', '#FF3E67', '#D83DE0', '#8958F2', '#08A6D8', '#10B981', '#84CC16'];
 const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 const isHexColor = value => /^#?[\da-f]{6}$/i.test(String(value || '').trim());
 const normalizeHex = value => `#${String(value).trim().replace(/^#/, '').toUpperCase()}`;
+export function pushSavedColor(colors, value, limit = MAX_SAVED_COLORS) {
+  if (!isHexColor(value)) return [...new Set((Array.isArray(colors) ? colors : []).filter(isHexColor).map(normalizeHex))].slice(0, limit);
+  const selected = normalizeHex(value);
+  return [selected, ...new Set((Array.isArray(colors) ? colors : []).filter(isHexColor).map(normalizeHex).filter(color => color !== selected))].slice(0, limit);
+}
 const hexToRgb = hex => [1, 3, 5].map(index => Number.parseInt(hex.slice(index, index + 2), 16));
 const rgbToHex = rgb => `#${rgb.map(value => Math.round(clamp(value, 0, 255)).toString(16).padStart(2, '0')).join('').toUpperCase()}`;
 
@@ -68,6 +73,7 @@ export function openCustomColorPicker(initialColor = '#ffffff') {
     const selected = hex();
     const hueColor = `hsl(${color.h} 100% 50%)`;
     surface.style.setProperty('--picker-hue', hueColor);
+    surface.style.backgroundColor = hueColor;
     hueInput.style.setProperty('--picker-hue', hueColor);
     marker.style.left = `${color.s * 100}%`;
     marker.style.top = `${(1 - color.v) * 100}%`;
@@ -133,7 +139,7 @@ export function openCustomColorPicker(initialColor = '#ffffff') {
   dialog.querySelector('#custom-color-save').onclick = () => {
     const selected = hex();
     if (savedColors.includes(selected)) return;
-    customColors = [selected, ...customColors].slice(0, MAX_SAVED_COLORS);
+    customColors = pushSavedColor(customColors, selected);
     savedColors = [...DEFAULT_COLORS, ...customColors];
     try { localStorage.setItem(SAVED_COLORS_KEY, JSON.stringify(customColors)); } catch { /* Saving is optional when storage is unavailable. */ }
     renderSwatches();

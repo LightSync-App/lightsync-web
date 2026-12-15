@@ -1004,6 +1004,64 @@ body:has(.controller-preferences-dialog[open]){overflow:hidden;overscroll-behavi
 .operator-page .color-palette-card .screen-colors{gap:14px;margin:16px 4px 4px}
 .operator-page .color-palette-card .screen-colors label{gap:8px}
 
+/* Effects Studio and control refinements. */
+.operator-page .show-style-grid{display:block}
+.operator-page .energy-slider-row{display:grid;grid-template-columns:auto minmax(90px,1fr) minmax(105px,auto);align-items:center;gap:12px;margin:8px 0;color:var(--desk-muted);font-size:10px}
+.operator-page .energy-slider-row input{width:100%;margin:0;accent-color:var(--desk-action)}
+.operator-page .energy-slider-row output{min-width:105px;color:var(--desk-text);font:600 10px var(--mono);text-align:right}
+.operator-page .rate-row{grid-template-columns:100px minmax(80px,1fr) minmax(125px,auto)}
+.operator-page .rate-row strong{white-space:nowrap;text-align:right}
+.operator-page .effect-button.selected,.operator-page .effect-button.selected :is(strong,span){color:var(--desk-bg)!important}
+.operator-page .effect-button.selected{background:var(--desk-action)!important;border-color:var(--desk-action)!important}
+.operator-page .energy-slider-row output{font-variant-numeric:tabular-nums}
+.operator-page .color-palette-card .palette-presets .custom-palette-preset{display:flex;align-items:center;gap:10px;padding:9px 12px;white-space:normal}
+.operator-page .palette-presets .custom-palette-preset::before,.operator-page .palette-presets .custom-palette-preset::after{display:none}
+.operator-page .palette-color-run{display:flex;align-items:center;flex:none;gap:3px;max-width:76px;overflow:hidden}
+.operator-page .palette-color-run i{display:block;width:15px;height:15px;flex:none;border:1px solid #fff5;border-radius:50%;box-shadow:0 1px 3px #0005}
+.operator-page .palette-presets #add-custom-palette::before,.operator-page .palette-presets #add-custom-palette::after{display:none}
+.palette-editor-dialog .palette-editor-color{grid-template-columns:22px minmax(0,1fr) auto;gap:10px;padding:8px 10px;background:var(--desk-raised)}
+.palette-editor-dialog .palette-editor-color .palette-color-preview{width:20px;height:20px;border:1px solid #fff6;border-radius:50%}
+.palette-editor-dialog .palette-color-pick{display:flex;align-items:center;justify-content:flex-start;gap:9px;min-height:40px;padding:7px 10px;border:1px solid var(--desk-line);border-radius:8px;background:var(--desk-bg);color:var(--desk-text);text-align:left}
+.palette-editor-dialog .palette-color-chip{width:20px;height:20px;flex:none;border:1px solid #fff6;border-radius:50%}
+.palette-editor-dialog .palette-color-label{flex:1;border:0!important;background:transparent!important;color:var(--desk-text)!important;font:600 11px var(--mono)!important}
+.palette-editor-dialog .palette-color-pick>span:last-child{color:var(--desk-muted);font-size:10px}
+.palette-editor-dialog .palette-color-remove{padding:8px 10px;border:1px solid var(--desk-line);border-radius:8px;background:transparent;color:var(--desk-muted)}
+.palette-editor-dialog #palette-add-color:disabled{opacity:.5;cursor:not-allowed}
+.effects-studio-card{padding:20px}
+.effects-studio-slots{padding-bottom:18px;border-bottom:1px solid var(--desk-line)}
+.effects-studio-slots-heading,.effects-timeline-heading,.effects-studio-title-row,.effects-studio-tool-row{display:flex;justify-content:space-between;align-items:center;gap:12px}
+.effects-studio-slots-heading .small-copy,.effects-timeline-heading .small-copy{margin:5px 0 0}
+.effects-studio-slots-list{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin-top:12px}
+.effects-studio-slot{min-height:48px;padding:9px 11px;border:1px solid var(--desk-line);background:var(--desk-raised);color:var(--desk-muted);font-size:11px;font-weight:650;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.effects-studio-slot.selected{border-color:var(--desk-action);box-shadow:0 0 0 1px color-mix(in srgb,var(--desk-action) 35%,transparent);color:var(--desk-text)}
+.effects-studio-workspace{display:grid;grid-template-columns:minmax(0,1fr) 240px;gap:16px;padding-top:18px}
+.effects-studio-editor,.effects-studio-properties{min-width:0}
+.effects-studio-title-row{justify-content:flex-start}
+.effects-studio-title-row label{flex:none;color:var(--desk-muted);font-size:11px}
+.effects-studio-title-row input{min-width:0;flex:1}
+.effects-studio-tool-row{justify-content:flex-start;margin:18px 0 8px}
+.effects-studio-library{display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));gap:7px;max-height:218px;overflow:auto;padding:2px}
+.effects-studio-library-item{display:grid;gap:4px;min-height:58px;padding:9px 10px;border:1px solid var(--desk-line);background:var(--desk-raised);color:var(--desk-text);text-align:left;cursor:grab}
+.effects-studio-library-item:active{cursor:grabbing}
+.effects-studio-library-item strong{font-size:10px}
+.effects-studio-library-item span{color:var(--desk-muted);font-size:9px;line-height:1.35}
+.effects-timeline-heading{margin:18px 0 9px}
+.effects-timeline-heading label,.effects-studio-property-fields label{display:grid;gap:6px;color:var(--desk-muted);font-size:10px}
+.effects-timeline-heading select,.effects-studio-property-fields :is(select,input){min-height:36px;padding:7px 9px}
+.effects-studio-timeline{overflow-x:auto;padding:10px;border:1px solid var(--desk-line);border-radius:10px;background:var(--desk-bg)}
+.effects-timeline-ruler{display:flex;justify-content:space-between;min-width:540px;padding:0 0 7px;color:var(--desk-dim);font:9px var(--mono)}
+.effects-timeline-lane{position:relative;min-width:540px;height:88px;overflow:hidden;border:1px solid var(--desk-line);border-radius:7px;background:repeating-linear-gradient(90deg,transparent 0,transparent calc(25% - 1px),var(--desk-line) 25%),linear-gradient(var(--desk-raised),var(--desk-raised))}
+.effects-timeline-mark{position:absolute;top:0;bottom:0;width:1px;background:var(--desk-line);pointer-events:none}
+.effects-timeline-clip{position:absolute;top:24px;max-width:180px;min-width:102px;overflow:hidden;padding:9px 10px;border:1px solid color-mix(in srgb,var(--clip-color) 65%,var(--desk-line));background:color-mix(in srgb,var(--clip-color) 25%,var(--desk-panel));color:var(--desk-text);font-size:9px;text-align:left;text-overflow:ellipsis;white-space:nowrap;cursor:grab}
+.effects-timeline-clip.selected{outline:2px solid var(--desk-action);outline-offset:1px}
+.effects-studio-properties{padding:13px;border:1px solid var(--desk-line);border-radius:9px;background:var(--desk-bg)}
+.effects-studio-properties>.small-copy{margin-top:9px}
+.effects-studio-property-fields{display:grid;gap:13px;margin-top:12px}
+.effects-studio-property-fields label span{font-weight:400;color:var(--desk-dim)}
+.effects-studio-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+@media(max-width:760px){.effects-studio-workspace{grid-template-columns:minmax(0,1fr)}.effects-studio-properties{order:2}.effects-studio-slots-list{grid-template-columns:repeat(2,minmax(0,1fr))}.effects-studio-title-row{align-items:flex-start;flex-direction:column}.effects-studio-title-row input{width:100%}}
+@media(max-width:480px){.operator-page .energy-slider-row{grid-template-columns:1fr auto}.operator-page .energy-slider-row input{grid-column:1/-1;grid-row:2}.operator-page .rate-row{grid-template-columns:1fr auto}.operator-page .rate-row input{grid-column:1/-1;grid-row:2}.effects-studio-card{padding:13px}.effects-timeline-heading{align-items:flex-start;flex-direction:column}}
+
 /* Keep panel chrome close to Windows caption controls and preserve a clean drag surface. */
 .operator-page .workspace-windowbar{display:flex;align-items:stretch;gap:0;height:40px;min-height:40px;margin:calc(0px - var(--workspace-bar-overhang-top,18px)) calc(0px - var(--workspace-bar-overhang-right,18px)) 14px calc(0px - var(--workspace-bar-overhang-left,18px));padding:0;position:relative;top:auto;z-index:30;overflow:visible!important;border-radius:15px 15px 0 0!important;border-bottom:1px solid color-mix(in srgb,var(--desk-line) 82%,transparent);background:var(--desk-panel);backdrop-filter:none;-webkit-backdrop-filter:none;cursor:grab;touch-action:none;user-select:none;-webkit-user-select:none}
 .operator-page .workspace-windowbar:active{cursor:grabbing}
