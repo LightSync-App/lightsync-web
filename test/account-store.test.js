@@ -16,14 +16,33 @@ test('account sessions use opaque tokens and can be revoked', async () => {
 
 test('saved show data is scoped to its account and deletable', async () => {
   const store = createAccountStore({ databaseUrl: '' });
-  const id = await store.createShow('owner-a', 'Late night', { effect: 'ripple' });
+  const id = await store.createShow('owner-a', 'Late night', { effect: 'ripple' }, '123456');
+  assert.ok(id);
+  assert.equal(await store.createShow('owner-b', 'Collision', { effect: 'solid' }, '123456'), null);
+  assert.deepEqual(await store.listRoomCodes(), ['123456']);
+  assert.equal((await store.listShows('owner-a'))[0].roomCode, '123456');
   assert.equal((await store.getShow('owner-b', id)), null);
   await store.updateShow('owner-a', id, 'Opening night', { effect: 'comet' });
   assert.deepEqual((await store.getShow('owner-a', id)).config, { effect: 'comet' });
+  assert.equal((await store.getShow('owner-a', id)).roomCode, '123456');
+  assert.equal(await store.getOrAssignRoomCode('owner-a', id, '654321'), '123456');
+  assert.equal(await store.updateShowRoomCode('owner-b', id, '654321'), false);
+  assert.equal(await store.updateShowRoomCode('owner-a', id, '654321'), true);
+  assert.equal((await store.getShow('owner-a', id)).roomCode, '654321');
   assert.equal((await store.listShows('owner-b')).length, 0);
   assert.equal(await store.deleteShow('owner-b', id), false);
   assert.equal(await store.deleteShow('owner-a', id), true);
   assert.equal(await store.getShow('owner-a', id), null);
+  assert.deepEqual(await store.listRoomCodes(), []);
+  await store.close();
+});
+
+test('legacy saved shows keep the first room code assigned to them', async () => {
+  const store = createAccountStore({ databaseUrl: '' });
+  const id = await store.createShow('owner', 'Legacy show', { effect: 'solid' });
+  assert.equal(await store.getOrAssignRoomCode('owner', id, '123456'), '123456');
+  assert.equal(await store.getOrAssignRoomCode('owner', id, '654321'), '123456');
+  assert.equal((await store.listShows('owner'))[0].roomCode, '123456');
   await store.close();
 });
 

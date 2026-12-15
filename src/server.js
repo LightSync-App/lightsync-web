@@ -38,20 +38,22 @@ const app = Fastify({
 });
 const accountStore = createAccountStore();
 await accountStore.initialize();
-if (!accountStore.persistent && process.env.NODE_ENV === 'production') app.log.warn('DATABASE_URL is not configured; account sessions and saved shows are temporary until the server restarts');
+if (!accountStore.persistent && process.env.NODE_ENV === 'production') app.log.warn('DATABASE_URL is not configured; account sessions, saved shows, and room codes are temporary until the server restarts');
 app.addHook('onClose', async () => accountStore.close());
 const managedAccountCache = new Map();
 const managedAccountCacheTtlMs = 60_000;
 const wss = new WebSocketServer({ noServer: true, maxPayload: 8192, perMessageDeflate: false });
 const rooms = new Map();
+const pendingRoomCodes = new Set();
 const roomLifetimeMs = process.env.NODE_ENV === 'test' && Number.isSafeInteger(Number(process.env.LIGHTSYNC_TEST_ROOM_TTL_MS))
   ? Math.max(100, Math.min(60_000, Number(process.env.LIGHTSYNC_TEST_ROOM_TTL_MS))) : 12 * 60 * 60 * 1000;
-function createRoomId() {
+function createRoomId(reservedCodes = new Set()) {
+  const unavailable = (id) => rooms.has(id) || reservedCodes.has(id) || pendingRoomCodes.has(id);
   const controlled = process.env.NODE_ENV === 'test' && /^\d{6}$/.test(process.env.LIGHTSYNC_TEST_ROOM_ID || '')
     ? process.env.LIGHTSYNC_TEST_ROOM_ID : null;
-  if (controlled && !rooms.has(controlled)) return controlled;
+  if (controlled && !unavailable(controlled)) return controlled;
   let id;
-  do { id = String(crypto.randomInt(100000, 1000000)); } while (rooms.has(id));
+  do { id = String(crypto.randomInt(100000, 1000000)); } while (unavailable(id));
   return id;
 }
 let shuttingDown = false;
@@ -226,7 +228,8 @@ function roomFromSavedConfig(id, name, ownerSub, savedShowId, config = {}) {
     ? config.groups.map((group) => group.trim()) : [];
   const colorsValid = typeof config.screenColor === 'string' && /^#[\da-f]{6}$/i.test(config.screenColor) && typeof config.accentColor === 'string' && /^#[\da-f]{6}$/i.test(config.accentColor);
   const planResult = normalizeShowPlan(config.showPlan, enhancedProtection);
-  const showPlan = planResult.ok && (!planResult.plan || planResult.plan.cues.every((cue) => cue.group === null || cue.group < groups.length)) ? planResult.plan : null;
+  const planItems = planResult.plan?.clips || planResult.plan?.cues || [];
+  const showPlan = planResult.ok && (!planResult.plan || planItems.every((item) => item.group === null || item.group < groups.length)) ? planResult.plan : null;
   const sectionEffects = {};
   if (config.sectionEffects && typeof config.sectionEffects === 'object' && !Array.isArray(config.sectionEffects)) {
     for (const [key, value] of Object.entries(config.sectionEffects)) {
@@ -297,7 +300,7 @@ const sendLatestState = (ws, payload) => {
   ws.stateFlushTimer.unref();
 };
 app.addHook('onSend', async (request, reply, payload) => {
-  reply.header('Cache-Control', 'no-store');
+  if (!reply.getHeader('Cache-Control')) reply.header('Cache-Control', 'no-store');
   reply.header('X-Content-Type-Options', 'nosniff');
   reply.header('Referrer-Policy', 'no-referrer');
   const offsetWheelFrame = request.url.split('?')[0] === '/assets/offset-wheel.html';
@@ -408,7 +411,10 @@ function applyCommand(room, message) {
     room.sectionEffects[message.groupIndex] = { effect: normalized.effect, rate: normalized.rate, screenColor: String(message.screenColor || room.screenColor).toLowerCase(), accentColor: String(message.accentColor || room.accentColor).toLowerCase() };
   } else if (cmd === 'sections-reset') {
     room.sectionEffects = {};
-    if (room.showPlan) room.showPlan = { ...room.showPlan, cues: room.showPlan.cues.map((cue) => ({ ...cue, group: null })) };
+    if (room.showPlan) {
+      const key = Array.isArray(room.showPlan.clips) ? 'clips' : 'cues';
+      room.showPlan = { ...room.showPlan, [key]: room.showPlan[key].map((item) => ({ ...item, group: null })) };
+    }
   } else if (cmd === 'rate') {
     const normalized = normalizeTorchSettings(room.effect, message.value, room.enhancedProtection);
     room.rate = normalized.rate;
@@ -431,11 +437,13 @@ function applyCommand(room, message) {
     // show epoch, and transport state remain unchanged for every audience phone.
     const result = normalizeShowPlan(message.plan, room.enhancedProtection);
     if (!result.ok) return { error: result.error };
-    if (result.plan?.cues.some((cue) => cue.group !== null && cue.group >= room.groups.length)) return { error: 'A cue targets a section that is not configured for this room' };
+    const planItems = result.plan?.clips || result.plan?.cues || [];
+    if (planItems.some((item) => item.group !== null && item.group >= room.groups.length)) return { error: 'A score item targets a section that is not configured for this room' };
     room.showPlan = result.plan;
   } else if (cmd === 'groups') {
     if (room.status === 'running' || room.audience.size || room.waiting.size) return { error: 'Set audience sections before guests join and before the show starts' };
-    if (room.showPlan?.cues.some((cue) => cue.group !== null && cue.group >= message.groups.length)) return { error: 'Clear or update the cue sheet before changing its audience sections' };
+    const planItems = room.showPlan?.clips || room.showPlan?.cues || [];
+    if (planItems.some((item) => item.group !== null && item.group >= message.groups.length)) return { error: 'Clear or update the score before changing its audience sections' };
     room.groups = message.groups.map((name) => name.trim());
     room.sectionEffects = {};
   } else if (cmd === 'marquee') {
@@ -476,6 +484,7 @@ app.get('/api/account/shows', async (req, reply) => {
       return {
         id: show.id,
         name: show.name,
+        roomCode: show.roomCode || activeRoom?.id || null,
         createdAt: new Date(show.createdAt).toISOString(),
         updatedAt: new Date(show.updatedAt).toISOString(),
         activeRoom: activeRoom ? { code: activeRoom.id, status: activeRoom.status } : null,
@@ -491,13 +500,42 @@ app.post('/api/account/shows/:id/continue', async (req, reply) => {
   const saved = await accountStore.getShow(account.sub, req.params.id);
   if (!saved) return reply.code(404).send({ error: 'Saved show not found' });
   let room = [...rooms.values()].find((candidate) => candidate.savedShowId === saved.id && candidate.ownerSub === account.sub && candidate.expiresAt > Date.now());
+  let roomCode = saved.roomCode || null;
+  if (roomCode && !/^\d{6}$/.test(roomCode)) return reply.code(503).send({ error: 'The saved room code is invalid. Contact the LightSync owner for help.' });
+  if (room && roomCode && room.id !== roomCode) return reply.code(409).send({ error: 'The saved room code is already out of sync. Refresh the show library and try again.' });
+  if (room && !roomCode) {
+    try { roomCode = await accountStore.getOrAssignRoomCode(account.sub, saved.id, room.id); }
+    catch (error) {
+      req.log.error({ error: error.message }, 'Could not save room code');
+      return reply.code(503).send({ error: 'Could not save this show’s room code. Try again shortly.' });
+    }
+    if (roomCode !== room.id) return reply.code(409).send({ error: 'This room code is already reserved by another saved show.' });
+  }
   if (!room) {
     if (rooms.size >= maxRooms) return reply.code(503).send({ error: 'Room capacity reached' });
-    let id;
-    id = createRoomId();
-    room = roomFromSavedConfig(id, saved.name, account.sub, saved.id, saved.config);
-    rooms.set(id, room);
-    await saveRoomSnapshot(room);
+    try {
+      if (!roomCode) {
+        const reservedCodes = new Set(await accountStore.listRoomCodes());
+        for (let attempt = 0; attempt < 10 && !roomCode; attempt++) {
+          const candidate = createRoomId(reservedCodes);
+          reservedCodes.add(candidate);
+          roomCode = await accountStore.getOrAssignRoomCode(account.sub, saved.id, candidate);
+        }
+      }
+    } catch (error) {
+      req.log.error({ error: error.message }, 'Could not reserve room code');
+      return reply.code(503).send({ error: 'Could not reserve this show’s room code. Try again shortly.' });
+    }
+    if (!roomCode) return reply.code(503).send({ error: 'Could not reserve a unique room code. Try again shortly.' });
+    const activeAtCode = rooms.get(roomCode);
+    if (activeAtCode && (activeAtCode.savedShowId !== saved.id || activeAtCode.ownerSub !== account.sub)) {
+      return reply.code(409).send({ error: 'This saved room code is currently in use. Contact the LightSync owner for help.' });
+    }
+    room = activeAtCode || roomFromSavedConfig(roomCode, saved.name, account.sub, saved.id, saved.config);
+    if (!activeAtCode) {
+      if (rooms.size >= maxRooms) return reply.code(503).send({ error: 'Room capacity reached' });
+      rooms.set(roomCode, room);
+    }
   }
   const token = issueToken({ role: 'operator', room: room.id, instance: room.instance });
   const url = joinUrl(room.id, req);
@@ -531,9 +569,10 @@ app.get('/join/:id', async (req, reply) => {
   return reply.type('text/html; charset=utf-8').send(await fs.readFile(path.join(publicDir, 'audience.html')));
 });
 app.get('/assets/:file', async (req, reply) => {
-  const allowed = new Set(['home.js', 'login.js', 'auth-session.js', 'operator.js', 'operator-diagnostics.js', 'operator-connection.js', 'reconnect-policy.js', 'audience.js', 'audience-immersive.js', 'controller-workspace.js', 'show-planner.js', 'music-playlist.js', 'keyframe-editor.js', 'custom-color-picker.js', 'effects-studio.js', 'lucide.js', 'safety.js', 'torch-actuator.js', 'audience-state-gate.js', 'clock-sync.js', 'styles.css', 'offset-wheel.html', 'offset-wheel.css', 'offset-wheel.js', 'preview-qr.svg', 'host-intro-bootstrap.js']);
+  const allowed = new Set(['home.js', 'login.js', 'auth-session.js', 'operator.js', 'operator-diagnostics.js', 'operator-connection.js', 'reconnect-policy.js', 'audience.js', 'audience-immersive.js', 'audience-theme.css', 'controller-workspace.js', 'show-planner.js', 'music-playlist.js', 'keyframe-editor.js', 'custom-color-picker.js', 'effects-studio.js', 'lucide.js', 'safety.js', 'torch-actuator.js', 'audience-state-gate.js', 'clock-sync.js', 'styles.css', 'offset-wheel.html', 'offset-wheel.css', 'offset-wheel.js', 'preview-qr.svg', 'host-intro-bootstrap.js']);
   if (!allowed.has(req.params.file)) return reply.code(404).send({ error: 'Not found' });
-  reply.header('Cache-Control', 'no-store');
+  const isVersionedAsset = typeof req.query.v === 'string' && /^[A-Za-z0-9._-]{1,80}$/.test(req.query.v);
+  reply.header('Cache-Control', isVersionedAsset ? 'public, max-age=31536000, immutable' : 'no-store');
   const mimeType = req.params.file.endsWith('.html') ? 'text/html; charset=utf-8' : req.params.file.endsWith('.css') ? 'text/css; charset=utf-8' : req.params.file.endsWith('.png') ? 'image/png' : req.params.file.endsWith('.svg') ? 'image/svg+xml' : 'text/javascript; charset=utf-8';
   return reply.type(mimeType).send(await fs.readFile(path.join(publicDir, req.params.file)));
 });
@@ -547,15 +586,25 @@ app.post('/api/rooms', async (req, reply) => {
   if (rooms.size >= maxRooms) return reply.code(503).send({ error: 'Room capacity reached' });
   const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 48) : '';
   if (!name) return reply.code(400).send({ error: 'Enter a show name' });
-  const id = createRoomId();
-  const room = roomFromSavedConfig(id, name, account.sub, null);
-  let savedShowId;
+  let room, id, savedShowId;
   try {
-    savedShowId = await accountStore.createShow(account.sub, name, savedRoomConfig(room));
+    const reservedCodes = new Set(await accountStore.listRoomCodes());
+    for (let attempt = 0; attempt < 10 && !savedShowId; attempt++) {
+      id = createRoomId(reservedCodes);
+      reservedCodes.add(id);
+      pendingRoomCodes.add(id);
+      room = roomFromSavedConfig(id, name, account.sub, null);
+      try {
+        savedShowId = await accountStore.createShow(account.sub, name, savedRoomConfig(room), id);
+      } finally {
+        pendingRoomCodes.delete(id);
+      }
+    }
   } catch (error) {
     req.log.error({ error: error.message }, 'Could not create saved show');
     return reply.code(503).send({ error: 'Show storage is unavailable right now. Try again shortly.' });
   }
+  if (!savedShowId) return reply.code(503).send({ error: 'Could not reserve a unique room code. Try again shortly.' });
   room.savedShowId = savedShowId;
   rooms.set(id, room);
   const token = issueToken({ role: 'operator', room: id, instance: room.instance });
@@ -617,9 +666,26 @@ app.post('/api/operator/rotate-code', async (req, reply) => {
   const room = auth.room;
   if (room.status !== 'idle' || room.audience.size || room.waiting.size || room.syncTest.active) return reply.code(409).send({ error: 'Refresh the join code before guests join and before the show starts' });
   const previousId = room.id;
-  const id = createRoomId();
+  let id;
+  try {
+    const reservedCodes = new Set(await accountStore.listRoomCodes());
+    for (let attempt = 0; attempt < 10 && !id; attempt++) {
+      const candidate = createRoomId(reservedCodes);
+      reservedCodes.add(candidate);
+      pendingRoomCodes.add(candidate);
+      let claimed = false;
+      try { claimed = !room.savedShowId || await accountStore.updateShowRoomCode(room.ownerSub, room.savedShowId, candidate); }
+      finally { if (!claimed) pendingRoomCodes.delete(candidate); }
+      if (claimed) id = candidate;
+    }
+  } catch (error) {
+    req.log.error({ error: error.message }, 'Could not update saved room code');
+    return reply.code(503).send({ error: 'Could not refresh the saved room code. Try again shortly.' });
+  }
+  if (!id) return reply.code(503).send({ error: 'Could not reserve a unique room code. Try again shortly.' });
   rooms.delete(previousId); room.id = id; room.instance = crypto.randomUUID(); room.lastCommandId = 0;
   rooms.set(id, room);
+  pendingRoomCodes.delete(id);
   const token = issueToken({ role: 'operator', room: id, instance: room.instance });
   const url = joinUrl(id, req);
   const qr = await QRCode.toDataURL(url, { width: 280, margin: 1, color: { dark: '#07110f', light: '#ffffff' } });
@@ -781,7 +847,7 @@ const heartbeatTimer = setInterval(() => {
       publish(room, 'stop');
       continue;
     }
-    if (room.status === 'running' && room.showPlan && serverNow() - room.startedAt - (room.showPlan.anchorMs || 0) >= room.showPlan.durationMs) {
+    if (room.status === 'running' && room.showPlan && !room.showPlan.loop && serverNow() - room.startedAt - (room.showPlan.anchorMs || 0) >= room.showPlan.durationMs) {
       room.status = 'idle'; room.startedAt = 0; room.pausedAt = 0; room.torchEnabled = false; room.epoch++;
       publish(room, 'stop');
     }

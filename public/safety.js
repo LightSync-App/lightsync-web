@@ -2,7 +2,9 @@ export const MAX_FLASHES_PER_SECOND = 3;
 export const ENHANCED_MAX_FLASHES_PER_SECOND = 1.5;
 export const MIN_TORCH_EDGE_GAP_MS = 1000 / MAX_FLASHES_PER_SECOND;
 export const MAX_SHOW_CUES = 24;
+export const MAX_EFFECT_CLIPS = 48;
 export const MAX_SHOW_DURATION_MS = 10 * 60 * 1000;
+export const MAX_EFFECT_SCORE_DURATION_MS = Number.MAX_SAFE_INTEGER;
 export const MAX_SHOW_ANCHOR_MS = 12 * 60 * 60 * 1000;
 export const BEAT_MAP_QUANTUM_MS = 20;
 export const MAX_BEAT_EVENTS = 1_800;
@@ -109,13 +111,38 @@ function getBeatTimes(plan) {
 // stay in the controller's browser.
 export function normalizeShowPlan(plan, enhancedProtection = true) {
   if (plan === null) return { ok: true, plan: null };
-  if (!plan || Object.getPrototypeOf(plan) !== Object.prototype || Object.keys(plan).some((key) => !['durationMs', 'cues', 'beatMap', 'beatMode', 'beatStyles', 'beatStyleTable', 'anchorMs'].includes(key))) {
+  if (!plan || Object.getPrototypeOf(plan) !== Object.prototype || Object.keys(plan).some((key) => !['durationMs', 'cues', 'clips', 'beatMap', 'beatMode', 'beatStyles', 'beatStyleTable', 'anchorMs', 'loop'].includes(key)) ||
+      (plan.loop !== undefined && typeof plan.loop !== 'boolean')) {
     return { ok: false, error: 'Show plan has an invalid structure' };
   }
-  if (!Number.isSafeInteger(plan.durationMs) || plan.durationMs < 1_000 || plan.durationMs > MAX_SHOW_DURATION_MS) {
-    return { ok: false, error: 'Show duration must be between 1 second and 10 minutes' };
+  const isClipPlan = Array.isArray(plan.clips);
+  if (plan.loop === true && !isClipPlan) return { ok: false, error: 'Only effect clip plans can loop' };
+  const maxDurationMs = isClipPlan ? MAX_EFFECT_SCORE_DURATION_MS : MAX_SHOW_DURATION_MS;
+  if (!Number.isSafeInteger(plan.durationMs) || plan.durationMs < 1_000 || plan.durationMs > maxDurationMs) {
+    return { ok: false, error: isClipPlan ? 'Effect score duration must be a positive safe integer' : 'Show duration must be between 1 second and 10 minutes' };
   }
   if (plan.anchorMs !== undefined && (!Number.isSafeInteger(plan.anchorMs) || plan.anchorMs < -(plan.durationMs - 1_000) || plan.anchorMs > MAX_SHOW_ANCHOR_MS)) return { ok: false, error: 'Show score start offset is invalid' };
+  if (isClipPlan) {
+    if (plan.cues !== undefined || plan.beatMap !== undefined || plan.beatMode !== undefined || plan.beatStyles !== undefined || plan.beatStyleTable !== undefined) return { ok: false, error: 'Effect clips cannot be mixed with audio keyframes' };
+    if (plan.clips.length < 1 || plan.clips.length > MAX_EFFECT_CLIPS) return { ok: false, error: `An effect score must contain between 1 and ${MAX_EFFECT_CLIPS} clips` };
+    const clips = [];
+    for (const clip of plan.clips) {
+      if (!clip || Object.getPrototypeOf(clip) !== Object.prototype || Object.keys(clip).some((key) => !['at', 'endAt', 'effect', 'rate', 'screenColor', 'accentColor', 'group'].includes(key)) ||
+          !Number.isSafeInteger(clip.at) || clip.at < 0 || !Number.isSafeInteger(clip.endAt) || clip.endAt <= clip.at || clip.endAt > plan.durationMs ||
+          typeof clip.effect !== 'string' || !Object.hasOwn(TORCH_EFFECTS, clip.effect) ||
+          typeof clip.rate !== 'number' || !Number.isFinite(clip.rate) || clip.rate < 0 || clip.rate > 3 ||
+          typeof clip.screenColor !== 'string' || !/^#[\da-f]{6}$/i.test(clip.screenColor) ||
+          typeof clip.accentColor !== 'string' || !/^#[\da-f]{6}$/i.test(clip.accentColor) ||
+          (clip.group !== undefined && clip.group !== null && (!Number.isSafeInteger(clip.group) || clip.group < 0 || clip.group >= 6))) {
+        return { ok: false, error: 'An effect clip contains an unsupported effect or value' };
+      }
+      const normalized = normalizeTorchSettings(clip.effect, clip.rate, enhancedProtection);
+      clips.push({ at: clip.at, endAt: clip.endAt, effect: normalized.effect, rate: normalized.rate, screenColor: clip.screenColor.toLowerCase(), accentColor: clip.accentColor.toLowerCase(), group: clip.group ?? null });
+    }
+    clips.sort((a, b) => a.at - b.at || a.endAt - b.endAt);
+    return { ok: true, plan: { durationMs: plan.durationMs, clips, ...(plan.loop ? { loop: true } : {}), ...(plan.anchorMs === undefined ? {} : { anchorMs: plan.anchorMs }) } };
+  }
+  if (plan.clips !== undefined) return { ok: false, error: 'Show plan clips have an invalid structure' };
   if (plan.beatMap !== undefined && !decodeBeatMap(plan.beatMap, plan.durationMs)) return { ok: false, error: 'Beat keyframes have an invalid structure or timing' };
   if (plan.beatMode !== undefined && (!['detected', 'tempo-grid', 'beat-this'].includes(plan.beatMode) || plan.beatMap === undefined)) return { ok: false, error: 'Beat keyframe mode is unsupported' };
   if (plan.beatStyles !== undefined && plan.beatMap === undefined) return { ok: false, error: 'Beat styles require a beat timeline' };
@@ -173,7 +200,25 @@ export function showStateAt(state, serverTimeMs, groupIndex = null) {
   if (!state?.showPlan || state.status !== 'running') return state;
   const sectionLook = groupIndex === null ? null : state.sectionEffects?.[groupIndex];
   const anchorMs = state.showPlan.anchorMs || 0;
-  const elapsed = serverTimeMs - state.startedAt - anchorMs;
+  const rawElapsed = serverTimeMs - state.startedAt - anchorMs;
+  const looping = Array.isArray(state.showPlan.clips) && state.showPlan.loop === true && state.showPlan.durationMs > 0 && rawElapsed >= 0;
+  const loopOffset = looping ? Math.floor(rawElapsed / state.showPlan.durationMs) * state.showPlan.durationMs : 0;
+  const elapsed = looping ? rawElapsed % state.showPlan.durationMs : rawElapsed;
+  if (Array.isArray(state.showPlan.clips)) {
+    const activeCues = elapsed >= 0 && elapsed < state.showPlan.durationMs
+      ? state.showPlan.clips.filter((clip) => clip.at <= elapsed && elapsed < clip.endAt && (clip.group === null || clip.group === groupIndex))
+        .map((clip) => loopOffset ? { ...clip, at: clip.at + loopOffset } : clip)
+      : [];
+    if (!activeCues.length) return sectionLook ? { ...state, ...sectionLook } : { ...state, status: 'idle', torchEnabled: false };
+    return {
+      ...state,
+      activeCues,
+      effect: activeCues[0].effect,
+      rate: activeCues[0].rate,
+      screenColor: blendShowColors(activeCues, 'screenColor'),
+      accentColor: blendShowColors(activeCues, 'accentColor'),
+    };
+  }
   const cue = showCueAt(state.showPlan, elapsed);
   if (!cue || (cue.group !== null && cue.group !== groupIndex)) {
     return sectionLook ? { ...state, ...sectionLook } : { ...state, status: 'idle', torchEnabled: false };
@@ -191,6 +236,13 @@ export function showStateAt(state, serverTimeMs, groupIndex = null) {
   return { ...state, ...(sectionLook || {}), effect: sectionLook?.effect || beatStyle?.effect || cue.effect, rate: sectionLook?.rate ?? cue.rate, screenColor: sectionLook?.screenColor || beatStyle?.screenColor || cue.screenColor, accentColor: sectionLook?.accentColor || beatStyle?.screenColor || cue.accentColor, startedAt: state.startedAt + anchorMs + cue.at, beatIndex, beatPulseAt };
 }
 
+export function blendShowColors(cues, property = 'screenColor') {
+  const colors = cues.map((cue) => cue?.[property]).filter((color) => typeof color === 'string' && /^#[\da-f]{6}$/i.test(color));
+  if (!colors.length) return property === 'accentColor' ? '#a855f7' : '#25c3e8';
+  const channels = [1, 3, 5].map((offset) => Math.round(colors.reduce((sum, color) => sum + Number.parseInt(color.slice(offset, offset + 2), 16), 0) / colors.length));
+  return `#${channels.map((channel) => channel.toString(16).padStart(2, '0')).join('')}`;
+}
+
 const mod = (n, m) => ((n % m) + m) % m;
 function hash01(n) {
   let x = (n | 0) ^ 0x9e3779b9;
@@ -204,6 +256,17 @@ function hash01(n) {
 // LEDs do not expose brightness ramps consistently across browsers and hardware.
 export function sampleTorch(state, serverTimeMs, audienceSeed = 0, audienceIndex = 0, audienceTotal = 1) {
   if (!state || state.status !== 'running' || !state.torchEnabled) return false;
+  if (Array.isArray(state.activeCues)) {
+    const anchorMs = state.showPlan?.anchorMs || 0;
+    return state.activeCues.some((cue) => sampleTorch({
+      ...state,
+      activeCues: undefined,
+      showPlan: undefined,
+      effect: cue.effect,
+      rate: cue.rate,
+      startedAt: state.startedAt + anchorMs + cue.at,
+    }, serverTimeMs, audienceSeed, audienceIndex, audienceTotal));
+  }
   const spec = TORCH_EFFECTS[state.effect];
   if (!spec) return false;
   if (serverTimeMs < state.startedAt) return false;

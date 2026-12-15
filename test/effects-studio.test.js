@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compileEffectCues } from '../public/effects-studio.js';
+import { compileEffectCues, serializeEffect } from '../public/effects-studio.js';
 
 const defaults = { screenColor: '#25c3e8', accentColor: '#a855f7', rate: 1.2 };
 
@@ -37,4 +37,34 @@ test('Effects Studio rejects cue schedules the show protocol cannot represent', 
 test('Effects Studio enforces protocol cue and duration bounds', () => {
   assert.throws(() => compileEffectCues({ durationSeconds: 601, cues: [{ atMs: 0, effect: 'pulse' }] }, defaults), /10 minutes/);
   assert.throws(() => compileEffectCues({ durationSeconds: 30, cues: Array.from({ length: 25 }, (_unused, index) => ({ atMs: index * 1000, effect: 'pulse' })) }, defaults), /24 cues/);
+});
+
+test('Effects Studio compiles overlapping duration clips into an extended score', () => {
+  const plan = compileEffectCues({ durationMs: 3_600_000, clips: [
+    { id: 'first', at: 0, endAt: 30_000, effect: 'pulse', rate: 1.2, screenColor: '#ff0000', accentColor: '#aa0000', group: null },
+    { id: 'second', at: 20_000, endAt: 40_000, effect: 'sparkle', rate: 1.2, screenColor: '#0000ff', accentColor: '#0000aa', group: 2 },
+  ] }, defaults);
+  assert.equal(plan.durationMs, 3_600_000);
+  assert.deepEqual(plan.clips.map(({ at, endAt, group }) => ({ at, endAt, group })), [
+    { at: 0, endAt: 30_000, group: null },
+    { at: 20_000, endAt: 40_000, group: 2 },
+  ]);
+  assert.equal('id' in plan.clips[0], false);
+});
+
+test('Effects Studio marks saved clip plans as looping and exports portable JSON', () => {
+  const effect = { name: 'Warm welcome', durationMs: 20_000, clips: [
+    { id: 'private-id', at: 0, endAt: 8_000, effect: 'pulse', rate: 1.2, screenColor: '#ff315a', accentColor: '#ffd21f', group: null },
+  ] };
+  const plan = compileEffectCues(effect, { ...defaults, loop: true });
+  assert.equal(plan.loop, true);
+  const exported = JSON.parse(serializeEffect(effect));
+  assert.deepEqual(exported, {
+    format: 'lightsync-effect-v1',
+    name: 'Warm welcome',
+    durationMs: 20_000,
+    loop: true,
+    clips: [{ at: 0, endAt: 8_000, effect: 'pulse', rate: 1.2, screenColor: '#ff315a', accentColor: '#ffd21f', group: null }],
+  });
+  assert.throws(() => compileEffectCues({ durationSeconds: 10, cues: [{ atMs: 0, effect: 'pulse' }] }, { ...defaults, loop: true }), /duration-based/);
 });

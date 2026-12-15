@@ -47,10 +47,13 @@ export function createAccountStore({ databaseUrl = process.env.DATABASE_URL } = 
           owner_sub TEXT NOT NULL REFERENCES lightsync_accounts(google_sub) ON DELETE CASCADE,
           name VARCHAR(48) NOT NULL,
           config JSONB NOT NULL DEFAULT '{}'::jsonb,
+          room_code VARCHAR(6),
           created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
           updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
         );
+        ALTER TABLE lightsync_saved_shows ADD COLUMN IF NOT EXISTS room_code VARCHAR(6);
         CREATE INDEX IF NOT EXISTS lightsync_saved_shows_owner_updated_idx ON lightsync_saved_shows(owner_sub, updated_at DESC);
+        CREATE UNIQUE INDEX IF NOT EXISTS lightsync_saved_shows_room_code_uidx ON lightsync_saved_shows(room_code) WHERE room_code IS NOT NULL;
       `);
     },
 
@@ -157,7 +160,7 @@ export function createAccountStore({ databaseUrl = process.env.DATABASE_URL } = 
     async listShows(ownerSub) {
       if (pool) {
         const { rows } = await pool.query(`
-          SELECT id, name, created_at AS "createdAt", updated_at AS "updatedAt"
+          SELECT id, name, room_code AS "roomCode", created_at AS "createdAt", updated_at AS "updatedAt"
           FROM lightsync_saved_shows WHERE owner_sub=$1 ORDER BY updated_at DESC, created_at DESC LIMIT 100
         `, [ownerSub]);
         return rows;
@@ -165,27 +168,86 @@ export function createAccountStore({ databaseUrl = process.env.DATABASE_URL } = 
       return [...shows.values()].filter((show) => show.ownerSub === ownerSub)
         .sort((a, b) => b.updatedAt - a.updatedAt || b.createdAt - a.createdAt)
         .slice(0, 100)
-        .map(({ id, name, createdAt, updatedAt }) => ({ id, name, createdAt: new Date(createdAt), updatedAt: new Date(updatedAt) }));
+        .map(({ id, name, roomCode, createdAt, updatedAt }) => ({ id, name, roomCode, createdAt: new Date(createdAt), updatedAt: new Date(updatedAt) }));
     },
 
     async getShow(ownerSub, id) {
       if (pool) {
-        const { rows } = await pool.query(`SELECT id, owner_sub AS "ownerSub", name, config FROM lightsync_saved_shows WHERE owner_sub=$1 AND id=$2`, [ownerSub, id]);
+        const { rows } = await pool.query(`SELECT id, owner_sub AS "ownerSub", name, config, room_code AS "roomCode" FROM lightsync_saved_shows WHERE owner_sub=$1 AND id=$2`, [ownerSub, id]);
         return rows[0] || null;
       }
       const show = shows.get(id);
       return show?.ownerSub === ownerSub ? structuredClone(show) : null;
     },
 
-    async createShow(ownerSub, name, config) {
+    async listRoomCodes() {
+      if (pool) {
+        const { rows } = await pool.query('SELECT room_code AS code FROM lightsync_saved_shows WHERE room_code IS NOT NULL');
+        return rows.map(({ code }) => code);
+      }
+      return [...shows.values()].map((show) => show.roomCode).filter(Boolean);
+    },
+
+    async createShow(ownerSub, name, config, roomCode = null) {
+      if (roomCode !== null && !/^\d{6}$/.test(roomCode)) throw new TypeError('Room code must contain six digits');
       const id = crypto.randomUUID();
       if (pool) {
-        await pool.query('INSERT INTO lightsync_saved_shows(id, owner_sub, name, config) VALUES($1, $2, $3, $4::jsonb)', [id, ownerSub, name, JSON.stringify(config)]);
+        try {
+          await pool.query('INSERT INTO lightsync_saved_shows(id, owner_sub, name, config, room_code) VALUES($1, $2, $3, $4::jsonb, $5)', [id, ownerSub, name, JSON.stringify(config), roomCode]);
+        } catch (error) {
+          if (error.code === '23505' && error.constraint === 'lightsync_saved_shows_room_code_uidx') return null;
+          throw error;
+        }
         return id;
       }
+      if (roomCode && [...shows.values()].some((show) => show.roomCode === roomCode)) return null;
       const now = Date.now();
-      shows.set(id, { id, ownerSub, name, config: structuredClone(config), createdAt: now, updatedAt: now });
+      shows.set(id, { id, ownerSub, name, config: structuredClone(config), roomCode, createdAt: now, updatedAt: now });
       return id;
+    },
+
+    async getOrAssignRoomCode(ownerSub, id, candidate) {
+      if (!/^\d{6}$/.test(candidate)) throw new TypeError('Room code must contain six digits');
+      if (pool) {
+        try {
+          const { rows } = await pool.query(`
+            UPDATE lightsync_saved_shows SET room_code=COALESCE(room_code, $3), updated_at=now()
+            WHERE owner_sub=$1 AND id=$2 RETURNING room_code AS "roomCode"
+          `, [ownerSub, id, candidate]);
+          return rows[0]?.roomCode || null;
+        } catch (error) {
+          if (error.code === '23505' && error.constraint === 'lightsync_saved_shows_room_code_uidx') return null;
+          throw error;
+        }
+      }
+      const show = shows.get(id);
+      if (show?.ownerSub !== ownerSub) return null;
+      if (show.roomCode) return show.roomCode;
+      if ([...shows.values()].some((candidateShow) => candidateShow.roomCode === candidate)) return null;
+      show.roomCode = candidate;
+      show.updatedAt = Date.now();
+      return show.roomCode;
+    },
+
+    async updateShowRoomCode(ownerSub, id, roomCode) {
+      if (!/^\d{6}$/.test(roomCode)) throw new TypeError('Room code must contain six digits');
+      if (pool) {
+        try {
+          const result = await pool.query(`
+            UPDATE lightsync_saved_shows SET room_code=$3, updated_at=now()
+            WHERE owner_sub=$1 AND id=$2
+          `, [ownerSub, id, roomCode]);
+          return result.rowCount > 0;
+        } catch (error) {
+          if (error.code === '23505' && error.constraint === 'lightsync_saved_shows_room_code_uidx') return false;
+          throw error;
+        }
+      }
+      const show = shows.get(id);
+      if (show?.ownerSub !== ownerSub || [...shows.values()].some((candidate) => candidate.id !== id && candidate.roomCode === roomCode)) return false;
+      show.roomCode = roomCode;
+      show.updatedAt = Date.now();
+      return true;
     },
 
     async updateShow(ownerSub, id, name, config) {

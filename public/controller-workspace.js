@@ -3,6 +3,9 @@ const LAYOUT_PRESETS_KEY = 'crowdsync.controller.workspace-presets.v1';
 const THEME_KEY = 'crowdsync.controller.theme.v1';
 const PERFORMANCE_KEY = 'crowdsync.controller.performance.v1';
 const WORKSPACE_MODE_KEY = 'crowdsync.controller.workspace-mode.v1';
+const WORKSPACE_LAYOUT_VERSION = 3;
+const MIN_WINDOW_HEIGHT = 240;
+const MAX_WINDOW_HEIGHT = 720;
 const ICONS = {
   minimize: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3 11.5h10"/></svg>',
   restore: '<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M4 4h8v8H4z"/></svg>',
@@ -31,7 +34,7 @@ addWindowButton.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d
 const addWindowDialog = document.createElement('dialog');
 addWindowDialog.className = 'add-window-dialog';
 addWindowDialog.setAttribute('aria-labelledby', 'add-window-title');
-addWindowDialog.innerHTML = '<header><div><div class="eyebrow">WORKSPACE</div><h2 id="add-window-title">Open a panel</h2></div><button class="square-icon" value="close" formmethod="dialog" aria-label="Close panel picker"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m18 6-12 12M6 6l12 12"/></svg></button></header><p>Choose a panel to reveal it and jump to its workspace. Drag a title bar to reorder panels, or hold Shift while dragging to place one freely. Resize from an edge or corner. Right-click a panel to hide it.</p><div class="add-window-options"><button type="button" data-add-window="sync-check"><strong>Sync check</strong><small>Manage the audience timing test.</small></button><button type="button" data-add-window="join-code"><strong>Room code &amp; QR</strong><small>Share the room with guests.</small></button><button type="button" data-add-window="effect-library"><strong>Effects library</strong><small>Choose and preview built-in looks.</small></button><button type="button" data-add-window="color-palette"><strong>Color palette</strong><small>Choose colors for live lighting and cue designs.</small></button><button type="button" data-add-window="cue-sheet"><strong>Songs &amp; beat cues</strong><small>Upload audio, analyze rhythm, and create a light score.</small></button><button type="button" data-add-window="keyframe-timeline"><strong>Keyframe timeline</strong><small>Arrange light changes along detected beats.</small></button><button type="button" data-add-window="crowd-preview"><strong>Audience preview</strong><small>Preview the selected show output.</small></button><button type="button" data-add-window="show-controls"><strong>Live controls</strong><small>Transport, output and audience messaging.</small></button><button type="button" data-add-window="show-activity"><strong>Show activity</strong><small>Recent room events and connection status.</small></button></div>';
+addWindowDialog.innerHTML = '<header><div><div class="eyebrow">WORKSPACE</div><h2 id="add-window-title">Open a panel</h2></div><button class="square-icon" value="close" formmethod="dialog" aria-label="Close panel picker"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m18 6-12 12M6 6l12 12"/></svg></button></header><p>Drag a title bar to reorder panels; windows snap to the grid. Resize within each panel’s size limits. Right-click a panel to hide it.</p><div class="add-window-options"><button type="button" data-add-window="sync-check"><strong>Sync check</strong><small>Manage the audience timing test.</small></button><button type="button" data-add-window="join-code"><strong>Room code &amp; QR</strong><small>Share the room with guests.</small></button><button type="button" data-add-window="effect-library"><strong>Effects library</strong><small>Choose and preview built-in looks.</small></button><button type="button" data-add-window="color-palette"><strong>Color palette</strong><small>Choose colors for live lighting and cue designs.</small></button><button type="button" data-add-window="cue-sheet"><strong>Songs &amp; beat cues</strong><small>Upload audio, analyze rhythm, and create a light score.</small></button><button type="button" data-add-window="keyframe-timeline"><strong>Keyframe timeline</strong><small>Arrange light changes along detected beats.</small></button><button type="button" data-add-window="crowd-preview"><strong>Audience preview</strong><small>Preview the selected show output.</small></button><button type="button" data-add-window="show-controls"><strong>Live controls</strong><small>Transport, output and audience messaging.</small></button><button type="button" data-add-window="show-activity"><strong>Show activity</strong><small>Recent room events and connection status.</small></button></div>';
 document.body.append(addWindowDialog);
 const consoleView = document.querySelector('#console');
 const consoleActions = consoleView?.querySelector('.console-heading-actions');
@@ -67,14 +70,12 @@ function readWorkspacePresets() {
 let workspacePresets = readWorkspacePresets();
 function saveWorkspace() {
   workspaceState = Object.fromEntries(roots.map((root) => [root.dataset.workspaceGrid, {
+    version: WORKSPACE_LAYOUT_VERSION,
     order: [...root.querySelectorAll(':scope > .workspace-window')].map((node) => node.dataset.windowId),
     hidden: [...root.querySelectorAll(':scope > .workspace-window.is-hidden-window')].map((node) => node.dataset.windowId),
     minimized: [...root.querySelectorAll(':scope > .workspace-window.is-minimized-window')].map((node) => node.dataset.windowId),
-    free: Object.fromEntries([...root.querySelectorAll(':scope > .workspace-window.is-free-window')].map((node) => [node.dataset.windowId, {
-      x: Number(node.dataset.freeX) || 0, y: Number(node.dataset.freeY) || 0, width: Number(node.dataset.freeWidth) || node.getBoundingClientRect().width,
-    }])),
-    sizes: Object.fromEntries([...root.querySelectorAll(':scope > .workspace-window[data-window-columns], :scope > .workspace-window[data-window-width], :scope > .workspace-window[data-window-height]')].map((node) => [node.dataset.windowId, {
-      columns: Number(node.dataset.windowColumns) || null, width: Number(node.dataset.windowWidth) || null, height: Number(node.dataset.windowHeight) || null,
+    sizes: Object.fromEntries([...root.querySelectorAll(':scope > .workspace-window[data-window-columns], :scope > .workspace-window[data-window-height]')].map((node) => [node.dataset.windowId, {
+      columns: Number(node.dataset.windowColumns) || null, height: Number(node.dataset.windowHeight) || null,
     }])),
   }]));
   try { localStorage.setItem(STORAGE_KEY, JSON.stringify(workspaceState)); } catch {}
@@ -101,13 +102,9 @@ function applyWorkspaceSnapshot(snapshot) {
     for (const [id, size] of Object.entries(saved.sizes || {})) {
       const card = byId.get(id); if (!card) continue;
       if (Number.isInteger(size.columns) && size.columns >= 2 && size.columns <= 12) setWindowColumns(card, size.columns);
-      if (Number.isInteger(size.width) && size.width >= 280 && size.width <= 2400) setWindowWidth(card, size.width);
       if (Number.isInteger(size.height) && size.height >= 192 && size.height <= 1024) setWindowHeight(card, size.height);
     }
-    for (const [id, position] of Object.entries(saved.free || {})) {
-      const card = byId.get(id); if (!card || !Number.isFinite(position?.x) || !Number.isFinite(position?.y)) continue;
-      setFreePosition(card, Math.max(0, position.x), Math.max(0, position.y), Math.max(280, Number(position.width) || card.getBoundingClientRect().width));
-    }
+    for (const card of cards) if (!card.hasAttribute('data-window-columns')) setWindowColumns(card, defaultColumns(card));
   }
   contextMenu.classList.add('hidden'); saveWorkspace();
 }
@@ -129,7 +126,7 @@ function addWindowBar(card) {
   const label = labelFor(card);
   const bar = document.createElement('div');
   bar.className = 'workspace-windowbar';
-  bar.title = 'Drag to snap · hold Shift to place freely over other windows';
+  bar.title = 'Drag to reorder · snap-to-grid';
   bar.innerHTML = `<span class="workspace-window-title"></span><div class="workspace-window-controls"><button class="workspace-minimize" type="button" aria-label="Minimize ${label}" aria-expanded="true" title="Minimize">${ICONS.minimize}</button><button class="workspace-hide" type="button" aria-label="Close ${label}" title="Close window">${ICONS.close}</button></div>`;
   bar.querySelector('.workspace-window-title').textContent = label;
   const cardPadding = getComputedStyle(card);
@@ -193,10 +190,6 @@ function setupRoots() {
       card.dataset.workspaceReady = 'true';
       addWindowBar(card);
       if (root.dataset.workspaceGrid === 'show' && card.parentElement !== root) root.append(card);
-      card.addEventListener('pointerdown', () => {
-        if (!card.classList.contains('is-free-window') || card.parentElement !== root) return;
-        root.append(card); saveWorkspace();
-      });
       card.addEventListener('contextmenu', (event) => {
         if (event.target.closest('input,textarea,select,button,a,[contenteditable="true"]')) return;
         event.preventDefault(); activeMenuWindow = card;
@@ -222,18 +215,15 @@ function setupRoots() {
       const card = root.querySelector(`:scope > [data-window-id="${CSS.escape(id)}"]`);
       if (card) { card.classList.add('is-minimized-window'); updateMinimizeControl(card, true); }
     }
-    for (const [id, size] of Object.entries(saved?.sizes || {})) {
-      const card = root.querySelector(`:scope > [data-window-id="${CSS.escape(id)}"]`);
-      if (!card) continue;
-      if (Number.isInteger(size.columns) && size.columns >= 2 && size.columns <= 12) setWindowColumns(card, size.columns);
-      if (Number.isInteger(size.width) && size.width >= 280 && size.width <= 2400) setWindowWidth(card, size.width);
-      if (Number.isInteger(size.height) && size.height >= 192 && size.height <= 1024) setWindowHeight(card, size.height);
+    if (saved?.version === WORKSPACE_LAYOUT_VERSION) {
+      for (const [id, size] of Object.entries(saved.sizes || {})) {
+        const card = root.querySelector(`:scope > [data-window-id="${CSS.escape(id)}"]`);
+        if (!card) continue;
+        if (Number.isInteger(size.columns) && size.columns >= 2 && size.columns <= 12) setWindowColumns(card, size.columns);
+        if (Number.isInteger(size.height) && size.height >= 192 && size.height <= 1024) setWindowHeight(card, size.height);
+      }
     }
-    for (const [id, position] of Object.entries(saved?.free || {})) {
-      const card = root.querySelector(`:scope > [data-window-id="${CSS.escape(id)}"]`);
-      if (!card || !Number.isFinite(position?.x) || !Number.isFinite(position?.y)) continue;
-      setFreePosition(card, Math.max(0, position.x), Math.max(0, position.y), Math.max(280, Number(position.width) || card.getBoundingClientRect().width));
-    }
+    for (const card of root.querySelectorAll(':scope > .workspace-window')) if (!card.hasAttribute('data-window-columns')) setWindowColumns(card, defaultColumns(card));
   }
   saveWorkspace();
 }
@@ -244,31 +234,36 @@ function updateDragField(event) {
 }
 function defaultColumns(card) {
   if (card.classList.contains('cue-builder-card') || card.classList.contains('keyframe-timeline-card')) return 12;
-  if (card.classList.contains('color-palette-card')) return 4;
+  if (card.classList.contains('color-palette-card')) return 12;
   if (card.classList.contains('audience-setup-card') || card.classList.contains('live-controls-card')) return 8;
   if (card.classList.contains('join-card') || card.classList.contains('activity-card')) return 4;
-  if (card.classList.contains('crowd-preview-card')) return 7;
-  if (card.classList.contains('effects-card')) return 5;
+  if (card.classList.contains('crowd-preview-card') || card.classList.contains('effects-card')) return 6;
   return 6;
 }
+function columnBounds(card) {
+  if (card.classList.contains('cue-builder-card') || card.classList.contains('keyframe-timeline-card')) return { min: 8, max: 12 };
+  if (card.classList.contains('audience-setup-card') || card.classList.contains('live-controls-card')) return { min: 6, max: 12 };
+  if (card.classList.contains('join-card') || card.classList.contains('activity-card')) return { min: 4, max: 6 };
+  if (card.classList.contains('crowd-preview-card') || card.classList.contains('effects-card')) return { min: 5, max: 8 };
+  if (card.classList.contains('color-palette-card')) return { min: 10, max: 12 };
+  return { min: 4, max: 8 };
+}
 function setWindowColumns(card, columns) {
-  card.dataset.windowColumns = String(columns);
-  card.style.setProperty('--window-columns', String(columns));
-  clearWindowWidth(card);
+  const bounds = columnBounds(card);
+  const boundedColumns = Math.max(bounds.min, Math.min(bounds.max, Math.round(columns)));
+  card.dataset.windowColumns = String(boundedColumns);
+  card.style.setProperty('--window-columns', String(boundedColumns));
+  card.removeAttribute('data-window-width'); card.style.removeProperty('--window-width');
 }
-function setWindowWidth(card, width) {
-  card.removeAttribute('data-window-columns'); card.style.removeProperty('--window-columns');
-  card.dataset.windowWidth = String(Math.round(width));
-  card.style.setProperty('--window-width', `${Math.round(width)}px`);
-}
-function clearWindowWidth(card) { delete card.dataset.windowWidth; card.style.removeProperty('--window-width'); }
 function setWindowHeight(card, height) {
-  card.dataset.windowHeight = String(height);
-  card.style.setProperty('--window-height', `${height}px`);
+  const boundedHeight = Math.max(MIN_WINDOW_HEIGHT, Math.min(MAX_WINDOW_HEIGHT, Math.round(height)));
+  card.dataset.windowHeight = String(boundedHeight);
+  card.style.setProperty('--window-height', `${boundedHeight}px`);
 }
 function snapToGrid(value, step, min, max) {
   const minSnap = Math.ceil(min / step) * step;
   const maxSnap = Math.floor(max / step) * step;
+  if (minSnap > maxSnap) return Math.max(min, Math.min(max, value));
   return Math.max(minSnap, Math.min(maxSnap, Math.round(value / step) * step));
 }
 function updateResizeReadout(state = resizeState) {
@@ -276,13 +271,7 @@ function updateResizeReadout(state = resizeState) {
   const rect = state.card.getBoundingClientRect();
   const width = Math.round(rect.width), height = Math.round(rect.height);
   const columns = Number(state.card.dataset.windowColumns) || state.gridColumns;
-  const free = state.card.classList.contains('is-free-window');
-  state.readout.textContent = `${free ? 'FREE' : `${columns} COL`} · ${width} × ${height} px`;
-}
-function setFreePosition(card, x, y, width) {
-  card.classList.add('is-free-window');
-  card.dataset.freeX = String(Math.round(x)); card.dataset.freeY = String(Math.round(y)); card.dataset.freeWidth = String(Math.round(width));
-  card.style.setProperty('--free-left', `${Math.round(x)}px`); card.style.setProperty('--free-top', `${Math.round(y)}px`); card.style.setProperty('--free-width', `${Math.round(width)}px`);
+  state.readout.textContent = `${columns} COL · ${width} × ${height} px`;
 }
 function clearFreePosition(card) {
   card.classList.remove('is-free-window');
@@ -316,7 +305,6 @@ function startDrag(event) {
   const root = card?.closest('.workspace-grid');
   if (!card || !root) return;
   event.preventDefault(); event.stopPropagation();
-  if (card.classList.contains('is-free-window') && card.parentElement === root) root.append(card);
   document.body.classList.add('workspace-gesture-active');
   movingWindow = card; card.classList.add('is-window-held');
   const rect = card.getBoundingClientRect();
@@ -339,7 +327,6 @@ function startResize(event) {
   const card = event.currentTarget.closest('.workspace-window'), root = card?.closest('.workspace-grid');
   if (!card || !root) return;
   event.preventDefault(); event.stopPropagation();
-  if (card.classList.contains('is-free-window')) root.append(card);
   document.body.classList.add('workspace-gesture-active');
   const rect = card.getBoundingClientRect(), columns = Number(card.dataset.windowColumns) || defaultColumns(card);
   const gap = Number.parseFloat(getComputedStyle(root).columnGap) || 0;
@@ -347,11 +334,10 @@ function startResize(event) {
   resizeState = {
     card, root, readout: card.querySelector('.workspace-size-readout'), id: event.pointerId,
     x: event.clientX, y: event.clientY, width: rect.width, height: rect.height,
-    columns, gridColumns, responsive: innerWidth <= 860,
+    columns, gridColumns,
     columnWidth: (root.clientWidth - gap * (gridColumns - 1)) / gridColumns + gap,
     edge: event.currentTarget.dataset.resizeEdge,
     captureTarget: root,
-    freeX: Number(card.dataset.freeX) || 0, freeY: Number(card.dataset.freeY) || 0,
   };
   card.classList.add('is-resizing-window', 'is-window-held'); resizeState.readout?.setAttribute('aria-hidden', 'false');
   root.classList.add('is-resizing'); updateResizeReadout();
@@ -366,37 +352,17 @@ function startResize(event) {
 function resizeMove(event) {
   if (!resizeState || event.pointerId !== resizeState.id) return;
   event.preventDefault();
-  const { card, root, x, y, width, height, columns, gridColumns, responsive, columnWidth, edge, freeX, freeY } = resizeState;
+  const { card, root, x, y, width, height, columns, gridColumns, columnWidth, edge } = resizeState;
   const deltaX = (event.clientX - x) * (edge.includes('w') ? -1 : 1);
   const deltaY = (event.clientY - y) * (edge.includes('n') ? -1 : 1);
-  const free = card.classList.contains('is-free-window');
   if (edge.includes('e') || edge.includes('w')) {
-    if (free) {
-      const maxWidth = Math.max(280, root.clientWidth - freeX);
-      const nextWidth = event.shiftKey
-        ? Math.max(280, Math.min(maxWidth, width + deltaX))
-        : snapToGrid(width + deltaX, 32, 280, maxWidth);
-      setFreePosition(card, edge.includes('w') ? freeX + width - nextWidth : freeX, freeY, nextWidth);
-    } else if (responsive) {
-      const maxWidth = Math.max(280, root.clientWidth);
-      const nextWidth = event.shiftKey
-        ? Math.max(280, Math.min(maxWidth, width + deltaX))
-        : snapToGrid(width + deltaX, 32, 280, maxWidth);
-      setWindowWidth(card, nextWidth);
-    } else if (event.shiftKey) {
-      setWindowWidth(card, Math.max(280, Math.min(root.clientWidth, width + deltaX)));
-    } else {
-      const nextColumns = Math.max(2, Math.min(gridColumns, columns + Math.round(deltaX / Math.max(1, columnWidth))));
-      setWindowColumns(card, nextColumns);
-    }
+    const bounds = columnBounds(card);
+    const nextColumns = Math.max(bounds.min, Math.min(Math.min(bounds.max, gridColumns), columns + Math.round(deltaX / Math.max(1, columnWidth))));
+    setWindowColumns(card, nextColumns);
   }
   if (edge.includes('n') || edge.includes('s')) {
-    const maxHeight = Math.max(192, Math.min(1024, root.clientHeight - freeY));
-    const nextHeight = event.shiftKey
-      ? Math.max(192, Math.min(maxHeight, height + deltaY))
-      : snapToGrid(height + deltaY, 32, 192, maxHeight);
+    const nextHeight = snapToGrid(height + deltaY, 32, MIN_WINDOW_HEIGHT, MAX_WINDOW_HEIGHT);
     setWindowHeight(card, nextHeight);
-    if (free && edge.includes('n')) setFreePosition(card, freeX, freeY + height - nextHeight, Number(card.dataset.freeWidth) || width);
   }
   root.classList.add('is-resizing'); updateResizeReadout();
 }
@@ -433,7 +399,6 @@ function dragMove(event) {
     dragSlot = document.createElement('div'); dragSlot.className = 'workspace-snap-slot';
     dragSlot.style.gridColumn = getComputedStyle(draggedWindow).gridColumn; dragSlot.style.height = `${rect.height}px`;
     root.insertBefore(dragSlot, draggedWindow);
-    draggedWindow.classList.remove('is-free-window');
     document.body.append(draggedWindow);
     Object.assign(draggedWindow.style, { position: 'fixed', zIndex: '1000', left: `${rect.left}px`, top: `${rect.top}px`, width: `${rect.width}px`, height: `${rect.height}px`, margin: '0', pointerEvents: 'none', overflow: 'hidden' });
     root.classList.add('is-dragging');
@@ -443,7 +408,6 @@ function dragMove(event) {
   if (!draggedWindow) return;
   const root = dragSlot?.parentElement;
   if (!root) return;
-  root.classList.toggle('is-free-dragging', event.shiftKey);
   const stepX = event.clientX - pointerOrigin.lastX, stepY = event.clientY - pointerOrigin.lastY;
   pointerOrigin.lastX = event.clientX; pointerOrigin.lastY = event.clientY;
   const tiltX = Math.max(-1.8, Math.min(1.8, -stepY * .12));
@@ -453,7 +417,7 @@ function dragMove(event) {
   draggedWindow.style.left = `${event.clientX - pointerOrigin.grabX}px`;
   draggedWindow.style.top = `${event.clientY - pointerOrigin.grabY}px`;
   updateDragField({ currentTarget: root, clientX: event.clientX, clientY: event.clientY });
-  const candidate = event.shiftKey ? null : targetAtPoint(root, event.clientX, event.clientY);
+  const candidate = targetAtPoint(root, event.clientX, event.clientY);
   if (candidate !== snapTarget) { snapTarget?.classList.remove('workspace-snap-preview'); snapTarget = candidate; snapTarget?.classList.add('workspace-snap-preview'); }
   if (!candidate) return;
   const rect = candidate.getBoundingClientRect(), horizontal = Math.abs(event.clientX - (rect.left + rect.width / 2)) > Math.abs(event.clientY - (rect.top + rect.height / 2));
@@ -473,23 +437,14 @@ function endDrag(event) {
   if (draggedWindow) {
     const root = dragSlot?.parentElement, before = root ? captureLayout(root) : new Map();
     snapTarget?.classList.remove('workspace-snap-preview'); snapTarget = null;
-    const freeDrop = !!(event?.shiftKey && root);
-    const freeRect = freeDrop ? draggedWindow.getBoundingClientRect() : null;
-    const rootRect = freeDrop ? root.getBoundingClientRect() : null;
     for (const prop of ['position','zIndex','left','top','width','height','margin','pointerEvents','overflow']) draggedWindow.style.removeProperty(prop.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`));
     draggedWindow.classList.remove('is-dragging-window');
     draggedWindow.style.removeProperty('--drag-tilt-x'); draggedWindow.style.removeProperty('--drag-tilt-y');
     draggedWindow.style.removeProperty('--glass-x'); draggedWindow.style.removeProperty('--glass-y');
-    if (freeDrop) {
-      dragSlot?.remove(); root.append(draggedWindow);
-      setFreePosition(draggedWindow, freeRect.left - rootRect.left - root.clientLeft + root.scrollLeft, freeRect.top - rootRect.top - root.clientTop + root.scrollTop, freeRect.width);
-    } else {
-      clearFreePosition(draggedWindow);
-      if (dragSlot?.parentElement) dragSlot.replaceWith(draggedWindow);
-    }
+    clearFreePosition(draggedWindow);
+    if (dragSlot?.parentElement) dragSlot.replaceWith(draggedWindow);
     const droppedWindow = draggedWindow; droppedWindow.classList.remove('is-window-held'); droppedWindow.classList.add('is-dropping-window', 'is-window-releasing'); setTimeout(() => droppedWindow.classList.remove('is-dropping-window', 'is-window-releasing'), 380);
     root?.classList.remove('is-dragging');
-    root?.classList.remove('is-free-dragging');
     if (root) animateReflow(root, before);
     saveWorkspace();
   }
@@ -517,8 +472,7 @@ function resizeByKeyboard(event) {
   resizeState = {
     card, root, readout: card.querySelector('.workspace-size-readout'), edge, id: -1,
     x: 0, y: 0, width: rect.width, height: rect.height, columns, gridColumns,
-    responsive: innerWidth <= 860, columnWidth: (root.clientWidth - gap * (gridColumns - 1)) / gridColumns + gap,
-    freeX: Number(card.dataset.freeX) || 0, freeY: Number(card.dataset.freeY) || 0,
+    columnWidth: (root.clientWidth - gap * (gridColumns - 1)) / gridColumns + gap,
   };
   card.classList.add('is-resizing-window'); resizeState.readout?.setAttribute('aria-hidden', 'false');
   root.classList.add('is-resizing');
