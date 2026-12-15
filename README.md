@@ -1,12 +1,12 @@
 # LightSync
 
-LightSync is an independently implemented, self-hostable synchronized audience light show. The home screen separates hosting from joining. A controller creates a room and shares its six-digit code, join URL, or QR code; guests complete a controller-started sync test before joining. The controller can run one of 17 synchronized patterns or build a timed, beat-aligned light score from a local audio file. Guests can use their torch or screen.
+LightSync is an independently implemented, self-hostable synchronized audience light show. The home screen separates hosting from joining. A controller creates a room and shares its six-digit code, join URL, or QR code; guests complete a controller-started sync test before joining. The controller can run one of 17 synchronized patterns, build a timed light score from a local audio file, or opt in to experimental live DJ input. Guests can use their torch or screen.
 
 ## Requirements
 
 - Node.js 20 or newer
 - npm
-- HTTPS for camera permission and physical torch access on devices other than localhost
+- HTTPS for camera/torch, microphone, and browser display-audio capture on devices other than localhost
 
 ## Run locally (Windows PowerShell)
 
@@ -59,15 +59,15 @@ npm start
 - A fixed safeguard remains active in either mode: at most three torch on-edges in any rolling second, with a minimum 333 ms gap. It cannot be disabled from the controller.
 - The physical torch is binary and cannot be dimmed or colored by the browser. Guests choose Screen or Torch in Settings; the controller can force all guests to screens. The controller's primary/accent palette colors screen effects. The torch track is never displayed or recorded, and the application does not capture or store audience video.
 - Pause, stop, blackout, leaving, backgrounding, disconnect, and room end request torch off. Guests also have a local off control.
-- There is no audience identity, microphone request, audio upload, analytics, or tracking. Room state is ephemeral.
+- Audience devices never request microphone access. The controller's separate live DJ input is an opt-in experimental tool; USB/microphone or browser tab/window audio is analyzed locally, and only compact quantized band/beat metadata is sent to the active room. Raw audio and display pixels are never sent or persisted. There is no audience identity, analytics, or tracking. Room state is ephemeral.
 
-These safeguards are engineering controls, not a medical guarantee. Torch hardware, browser scheduling, and individual sensitivity vary. See [docs/SAFETY.md](docs/SAFETY.md) for the controller warning and limits.
+The experimental live DJ input is off by default in **Settings → Experimental Beta Tools**. Choose a USB/microphone input or the browser's tab/window/system audio picker. For display capture, the browser requires a video track and a fresh user gesture; LightSync immediately stops that track and never displays, sends, records, or saves display pixels. Only quantized bass, midrange, treble, and beat timing are shared. Raw audio remains local. See [docs/LIVE_AUDIO_EXPERIMENT.md](docs/LIVE_AUDIO_EXPERIMENT.md) for setup, privacy, browser limits, and fallback. These safeguards are engineering controls, not a medical guarantee. Torch hardware, browser scheduling, and individual sensitivity vary. See [docs/SAFETY.md](docs/SAFETY.md) for the controller warning and limits.
 
 ## Architecture and limitations
 
 Fastify serves the home, operator, and audience clients and validates room operations. A `ws` channel carries room presence, sync tests, clock samples, and authoritative state changes. Snapshots carry monotonic sequence numbers; room-scoped command IDs prevent replay across reconnects, and presence fan-out is coalesced. WebSocket upgrades enforce the configured origin and connection/message limits. Signed HMAC tokens bind operators to a six-digit room and room instance. The same torch effect sampler and device-side governor are in `src/safety.js` and loaded by the audience browser.
 
-Active room state is intentionally ephemeral; saved show setup and account sessions use PostgreSQL when `DATABASE_URL` is configured. Saved setup contains show names, effects, colors, audience sections, and cue data, but not the controller's audio file. LightSync does not record or retain audience video. Audio analysis and controller playback are local to the browser; there is no audio upload, external-DJ microphone tracking, multi-operator sharing, OSC/WebMIDI, Docker, or TLS termination. Put the app behind an HTTPS reverse proxy for an event. `PUBLIC_BASE_URL` must match the external origin so QR codes work on guest phones.
+Active room state is intentionally ephemeral; saved show setup and account sessions use PostgreSQL when `DATABASE_URL` is configured. Saved setup contains show names, effects, colors, audience sections, and cue data, but not the controller's audio file. LightSync does not record or retain audience video. Audio file analysis and playback are local to the browser; the experimental live DJ mode also analyzes locally and sends only bounded, quantized live lighting metadata. There is no raw audio upload, multi-operator sharing, OSC/WebMIDI, Docker, or TLS termination. Put the app behind an HTTPS reverse proxy for an event. `PUBLIC_BASE_URL` must match the external origin so QR codes work on guest phones.
 
 The operator’s RTT and browser-to-room clock alignment use recurring low-latency samples; the monotonic offset may be large because the browser and server timers start at different origins. These estimates do not certify device synchronization. `npm run load` exercises local WebSocket joins and state/blackout fan-out; use `LOAD_CLIENTS=1000 npm run load` for the stretch scenario. This is not a venue-network or production capacity guarantee; see [docs/FEATURE_MATRIX.md](docs/FEATURE_MATRIX.md). Physical phone torch compatibility has not been tested here.
 

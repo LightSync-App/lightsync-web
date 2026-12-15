@@ -430,3 +430,68 @@ test('configured public origin accepts its exact reverse-proxy WebSocket origin 
   const rejected=new WebSocket(base.replace('http','ws')+'/ws',{headers:{Origin:'https://other.example.test'}});
   const status=await new Promise((resolve)=>{rejected.once('unexpected-response',(_request,response)=>resolve(response.statusCode));rejected.once('error',()=>resolve(0))});assert.equal(status,403);
 });
+
+test('live audio uses a room-authenticated low-rate path outside operator commands', async (t) => {
+  const port=await freePort(),base=`http://127.0.0.1:${port}`;
+  const child=spawn(process.execPath,['src/server.js'],{env:{...process.env,HOST:'127.0.0.1',PORT:String(port),PUBLIC_BASE_URL:base,NODE_ENV:'test'},stdio:'ignore'});
+  t.after(()=>child.kill());await waitForServer(base,child);
+  const hostPage=await fetch(`${base}/host`),policy=hostPage.headers.get('permissions-policy');
+  assert.match(policy,/microphone=\(self\)/);
+  assert.match(policy,/display-capture=\(self\)/);
+  const workspace=await fetch(`${base}/assets/controller-workspace.js`);assert.match(await workspace.text(),/Experimental Beta Tools/);
+  assert.equal((await fetch(`${base}/assets/live-audio-capture.js`)).status,200);
+  const created=await create(base,'Live audio protocol','live-audio-protocol');
+  const operator=await connect(base,'operator',created.room.id,created.token);
+  const welcome=await nextMessage(operator,message=>message.type==='welcome');
+  const audience=await connect(base,'audience',created.room.id);
+  await nextMessage(audience,message=>message.type==='welcome');
+  operator.send(JSON.stringify({type:'command',command:'sync-start',commandId:1}));
+  const activeTest=await nextMessage(audience,message=>message.state?.syncTest.active===true);
+  audience.send(JSON.stringify({type:'confirm-sync',testId:activeTest.state.syncTest.testId}));
+  await nextMessage(audience,message=>message.type==='joined');
+  operator.send(JSON.stringify({type:'command',command:'start',commandId:2}));
+  await nextMessage(operator,message=>message.type==='ack'&&message.command==='start');
+  await nextMessage(audience,message=>message.state?.status==='running');
+
+  const clientSent=performance.now();operator.send(JSON.stringify({type:'sync',clientSent}));
+  const clock=await nextMessage(operator,message=>message.type==='sync'&&message.clientSent===clientSent);
+  operator.send(JSON.stringify({type:'live-audio',bass:9,mid:5,treble:2,beatAt:clock.serverSent,periodMs:500,beatLocked:true}));
+  const update=await nextMessage(audience,message=>message.type==='live-audio');
+  assert.deepEqual({bass:update.bass,mid:update.mid,treble:update.treble,periodMs:update.periodMs,beatLocked:update.beatLocked},{bass:9,mid:5,treble:2,periodMs:500,beatLocked:true});
+  assert.ok(Number.isSafeInteger(update.sequence));
+  assert.equal(Object.hasOwn(update,'commandId'),false);
+
+  operator.send(JSON.stringify({type:'live-audio-stop'}));
+  await nextMessage(audience,message=>message.type==='live-audio-stop');
+  const rateProbeSent=performance.now();operator.send(JSON.stringify({type:'sync',clientSent:rateProbeSent}));
+  const rateClock=await nextMessage(operator,message=>message.type==='sync'&&message.clientSent===rateProbeSent);
+  const rateClosed=once(operator,'close');
+  await new Promise(resolve=>setTimeout(resolve,1010));
+  for(let index=0;index<5;index++)operator.send(JSON.stringify({type:'live-audio',bass:index,mid:0,treble:0,beatAt:rateClock.serverSent,periodMs:500,beatLocked:true}));
+  operator.send(JSON.stringify({type:'live-audio-stop'}));
+  operator.send(JSON.stringify({type:'live-audio',bass:5,mid:0,treble:0,beatAt:rateClock.serverSent,periodMs:500,beatLocked:true}));
+  assert.equal((await rateClosed)[0],1008,'stopping live audio does not reset the independent rolling rate limit');
+  const audienceClosed=once(audience,'close');
+  audience.send(JSON.stringify({type:'live-audio',bass:4,mid:0,treble:0,beatAt:clock.serverSent,periodMs:500,beatLocked:true}));
+  assert.equal((await audienceClosed)[0],1008,'audience credentials cannot publish live updates');
+
+  const malformed=await connect(base,'operator',created.room.id,created.token);
+  await nextMessage(malformed,message=>message.type==='welcome');
+  const malformedProbeSent=performance.now();malformed.send(JSON.stringify({type:'sync',clientSent:malformedProbeSent}));
+  const malformedClock=await nextMessage(malformed,message=>message.type==='sync'&&message.clientSent===malformedProbeSent);
+  const malformedClosed=once(malformed,'close');
+  malformed.send(JSON.stringify({type:'live-audio',bass:9,mid:16,treble:0,beatAt:malformedClock.serverSent,periodMs:500,beatLocked:true}));
+  assert.equal((await malformedClosed)[0],1008,'live payload values are strictly bounded');
+
+  const invalidBeatLock=await connect(base,'operator',created.room.id,created.token);
+  await nextMessage(invalidBeatLock,message=>message.type==='welcome');
+  const invalidLockProbeSent=performance.now();invalidBeatLock.send(JSON.stringify({type:'sync',clientSent:invalidLockProbeSent}));
+  const invalidLockClock=await nextMessage(invalidBeatLock,message=>message.type==='sync'&&message.clientSent===invalidLockProbeSent);
+  const invalidLockClosed=once(invalidBeatLock,'close');
+  invalidBeatLock.send(JSON.stringify({type:'live-audio',bass:9,mid:3,treble:2,beatAt:invalidLockClock.serverSent,periodMs:500,beatLocked:'true'}));
+  assert.equal((await invalidLockClosed)[0],1008,'the beat-lock state must be a boolean');
+
+  const worklet=await fetch(`${base}/assets/live-audio-worklet.js`);assert.equal(worklet.status,200);
+  const helper=await fetch(`${base}/assets/live-audio-analysis.js`);assert.equal(helper.status,200);
+  for(const ws of [operator,audience,malformed,invalidBeatLock])try{ws.close()}catch{}
+});

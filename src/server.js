@@ -254,6 +254,7 @@ function roomFromSavedConfig(id, name, ownerSub, savedShowId, config = {}) {
     startedAt: 0, pausedAt: 0, epoch: 0, sequence: 0, lastCommandId: 0, lastAudiencePresenceAt: 0,
     expiresAt: Date.now() + roomLifetimeMs, audience: new Set(), waiting: new Set(), operators: new Set(), clockProbes: new Map(),
     audienceIndex: 0, groups, sectionEffects, syncTest: { active: false, completed: false, testId: 0, startedAt: 0 },
+    liveAudio: null, liveAudioSequence: 0, liveAudioTimestamps: [],
     marquee: typeof config.marquee === 'string' ? config.marquee.replace(/[<>]/g, '').trim().slice(0, 90) : '',
     showPlan,
   };
@@ -281,6 +282,61 @@ const clearPendingState = (ws) => {
   ws.stateFlushTimer = null;
   ws.pendingStatePayload = null;
 };
+function clearPendingLiveAudio(ws) {
+  clearTimeout(ws.liveAudioFlushTimer);
+  ws.liveAudioFlushTimer = null;
+  ws.pendingLiveAudio = null;
+}
+function sendLatestLiveAudio(ws, payload) {
+  if (ws.readyState !== WebSocket.OPEN) return;
+  if (ws.bufferedAmount > 1_048_576) { clearPendingLiveAudio(ws); ws.close(1013, 'Slow client'); return; }
+  if (ws.bufferedAmount <= 16_384 && !ws.pendingLiveAudio) { sendEncoded(ws, payload); return; }
+  ws.pendingLiveAudio = payload;
+  if (ws.liveAudioFlushTimer) return;
+  const flush = () => {
+    ws.liveAudioFlushTimer = null;
+    if (ws.readyState !== WebSocket.OPEN) return clearPendingLiveAudio(ws);
+    if (ws.bufferedAmount > 1_048_576) { clearPendingLiveAudio(ws); ws.close(1013, 'Slow client'); return; }
+    if (ws.bufferedAmount > 16_384) { ws.liveAudioFlushTimer = setTimeout(flush, 50); ws.liveAudioFlushTimer.unref(); return; }
+    const latest = ws.pendingLiveAudio;
+    ws.pendingLiveAudio = null;
+    if (!latest) return;
+    let update;
+    try { update = JSON.parse(latest); } catch { return; }
+    if (serverNow() - update.updatedAt <= 1000) sendEncoded(ws, latest);
+  };
+  ws.liveAudioFlushTimer = setTimeout(flush, 50);
+  ws.liveAudioFlushTimer.unref();
+}
+function clearLiveAudio(room) {
+  const hadActiveUpdate = room.liveAudio !== null;
+  room.liveAudio = null;
+  let stopSequence = 0;
+  for (const ws of room.audience) {
+    const hadPendingUpdate = Boolean(ws.pendingLiveAudio);
+    clearPendingLiveAudio(ws);
+    if (hadActiveUpdate || hadPendingUpdate) {
+      if (!stopSequence) stopSequence = ++room.liveAudioSequence;
+      send(ws, { type: 'live-audio-stop', sequence: stopSequence });
+    }
+  }
+}
+function publishLiveAudio(room, message) {
+  const update = {
+    type: 'live-audio',
+    sequence: ++room.liveAudioSequence,
+    bass: message.bass,
+    mid: message.mid,
+    treble: message.treble,
+    beatAt: message.beatAt,
+    periodMs: message.periodMs,
+    beatLocked: message.beatLocked,
+    updatedAt: serverNow(),
+  };
+  room.liveAudio = update;
+  const payload = JSON.stringify(update);
+  for (const ws of room.audience) sendLatestLiveAudio(ws, payload);
+}
 const sendLatestState = (ws, payload) => {
   if (ws.readyState !== WebSocket.OPEN) return;
   if (ws.bufferedAmount > 1_048_576) { clearPendingState(ws); ws.close(1013, 'Slow client'); return; }
@@ -314,11 +370,12 @@ app.addHook('onSend', async (request, reply, payload) => {
   const websocketProtocol = configuredBase?.protocol || (request.protocol === 'https' ? 'https:' : 'http:');
   const websocketSource = `${websocketProtocol === 'https:' ? 'wss' : 'ws'}://${websocketHost}`;
   reply.header('Content-Security-Policy', `default-src 'self'; script-src 'self'; style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self' ${websocketSource}; media-src 'none'; object-src 'none'; base-uri 'self'; frame-ancestors ${offsetWheelFrame ? "'self'" : "'none'"}`);
-  reply.header('Permissions-Policy', 'camera=(self), microphone=(), geolocation=()');
+  reply.header('Permissions-Policy', 'camera=(self), microphone=(self), display-capture=(self), geolocation=()');
   if (process.env.NODE_ENV === 'production') reply.header('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
   return payload;
 });
 function publish(room, type = 'state') {
+  if (room.status !== 'running' || ['blackout', 'stop', 'ended'].includes(type)) clearLiveAudio(room);
   room.sequence++;
   const joinedCounts = countAudienceGroups(room), payloads = new Map(), includePlan = ['show-plan', 'protection', 'sections-reset'].includes(type);
   const sendAudienceState = type !== 'presence' || Date.now() - room.lastAudiencePresenceAt >= 5000;
@@ -456,7 +513,7 @@ function applyCommand(room, message) {
 
 app.get('/health', async () => process.env.NODE_ENV === 'production'
   ? ({ ok: true, service: 'lightsync' })
-  : ({ ok: true, service: 'lightsync', rooms: rooms.size, process: { rssBytes: process.memoryUsage().rss, cpuUserMicros: process.cpuUsage().user, cpuSystemMicros: process.cpuUsage().system, eventLoopDelayMeanMs: Number.isFinite(loopDelay.mean) ? loopDelay.mean / 1e6 : 0, eventLoopDelayMaxMs: loopDelay.max / 1e6 } }));
+  : ({ ok: true, service: 'lightsync', rooms: rooms.size, liveAudio: { pendingAudienceRecipients: [...rooms.values()].reduce((count, room) => count + [...room.audience].filter((ws) => !!ws.pendingLiveAudio).length, 0), maxBufferedBytes: [...wss.clients].reduce((maximum, ws) => Math.max(maximum, ws.bufferedAmount), 0) }, process: { rssBytes: process.memoryUsage().rss, cpuUserMicros: process.cpuUsage().user, cpuSystemMicros: process.cpuUsage().system, eventLoopDelayMeanMs: Number.isFinite(loopDelay.mean) ? loopDelay.mean / 1e6 : 0, eventLoopDelayMaxMs: loopDelay.max / 1e6 } }));
 app.get('/favicon.svg', async (_req, reply) => reply.type('image/svg+xml').send(await fs.readFile(path.join(publicDir, 'favicon.svg'))));
 app.get('/privacy', async (_req, reply) => { reply.header('Cache-Control', 'no-store'); return reply.type('text/html; charset=utf-8').send(await fs.readFile(path.join(publicDir, 'privacy.html'))); });
 app.get('/terms', async (_req, reply) => { reply.header('Cache-Control', 'no-store'); return reply.type('text/html; charset=utf-8').send(await fs.readFile(path.join(publicDir, 'terms.html'))); });
@@ -569,7 +626,7 @@ app.get('/join/:id', async (req, reply) => {
   return reply.type('text/html; charset=utf-8').send(await fs.readFile(path.join(publicDir, 'audience.html')));
 });
 app.get('/assets/:file', async (req, reply) => {
-  const allowed = new Set(['home.js', 'login.js', 'auth-session.js', 'operator.js', 'operator-diagnostics.js', 'operator-connection.js', 'reconnect-policy.js', 'audience.js', 'audience-immersive.js', 'audience-theme.css', 'controller-workspace.js', 'show-planner.js', 'music-playlist.js', 'keyframe-editor.js', 'custom-color-picker.js', 'effects-studio.js', 'lucide.js', 'safety.js', 'torch-actuator.js', 'audience-state-gate.js', 'clock-sync.js', 'styles.css', 'offset-wheel.html', 'offset-wheel.css', 'offset-wheel.js', 'preview-qr.svg', 'host-intro-bootstrap.js']);
+  const allowed = new Set(['home.js', 'login.js', 'auth-session.js', 'operator.js', 'operator-diagnostics.js', 'operator-connection.js', 'reconnect-policy.js', 'audience.js', 'audience-immersive.js', 'audience-theme.css', 'controller-workspace.js', 'show-planner.js', 'music-playlist.js', 'keyframe-editor.js', 'custom-color-picker.js', 'effects-studio.js', 'lucide.js', 'safety.js', 'torch-actuator.js', 'audience-state-gate.js', 'clock-sync.js', 'live-audio-analysis.js', 'live-audio-capture.js', 'live-audio-worklet.js', 'styles.css', 'offset-wheel.html', 'offset-wheel.css', 'offset-wheel.js', 'preview-qr.svg', 'host-intro-bootstrap.js']);
   if (!allowed.has(req.params.file)) return reply.code(404).send({ error: 'Not found' });
   const isVersionedAsset = typeof req.query.v === 'string' && /^[A-Za-z0-9._-]{1,80}$/.test(req.query.v);
   reply.header('Cache-Control', isVersionedAsset ? 'public, max-age=31536000, immutable' : 'no-store');
@@ -773,6 +830,9 @@ wss.on('connection', (ws) => {
       // room mutation has published yet. Give it a unique authoritative version.
       if (message.role === 'audience') room.sequence++;
       send(ws, { type: 'welcome', serverNow: serverNow(), audienceIndex: ws.audienceIndex ?? null, audienceSeed: ws.audienceSeed ?? null, groupIndex: ws.groupIndex ?? null, state: roomState(room, ws.groupIndex ?? null, null, ws.role === 'operator', true) });
+      if (ws.role === 'audience' && ws.confirmed && room.liveAudio) {
+        sendLatestLiveAudio(ws, JSON.stringify({ ...room.liveAudio, updatedAt: serverNow() }));
+      }
       publishPresence(room);
       return;
     }
@@ -782,6 +842,29 @@ wss.on('connection', (ws) => {
       const operator = [...ws.room.operators].reverse().find((candidate) => candidate.readyState === WebSocket.OPEN && candidate.claims?.exp > now);
       if (operator) send(operator, { type: 'sync-request' });
       else send(ws, { type: 'error', message: 'Waiting for the controller to connect before syncing.' });
+      return;
+    }
+    if (message.type === 'live-audio-stop') {
+      if (ws.role !== 'operator' || Object.keys(message).length !== 1) return ws.close(1008, 'Invalid live audio stop');
+      clearLiveAudio(ws.room);
+      return;
+    }
+    if (message.type === 'live-audio') {
+      if (ws.role !== 'operator' || Object.keys(message).length !== 7
+        || !Number.isSafeInteger(message.bass) || message.bass < 0 || message.bass > 15
+        || !Number.isSafeInteger(message.mid) || message.mid < 0 || message.mid > 15
+        || !Number.isSafeInteger(message.treble) || message.treble < 0 || message.treble > 15
+        || !Number.isSafeInteger(message.periodMs) || message.periodMs < 333 || message.periodMs > 1500
+        || !Number.isFinite(message.beatAt) || message.beatAt < 0 || Math.abs(message.beatAt - serverNow()) > 2500
+        || typeof message.beatLocked !== 'boolean') {
+        return ws.close(1008, 'Invalid live audio update');
+      }
+      if (ws.room.status !== 'running') { clearLiveAudio(ws.room); return; }
+      const recent = ws.room.liveAudioTimestamps.filter((timestamp) => now - timestamp < 1000);
+      if (recent.length >= 5) return ws.close(1008, 'Live audio rate exceeded');
+      recent.push(now);
+      ws.room.liveAudioTimestamps = recent;
+      publishLiveAudio(ws.room, message);
       return;
     }
     if (Object.keys(message).some((key) => !['type', 'testId', 'command', 'commandId', 'effect', 'rate', 'value', 'enabled', 'acknowledgedRisk', 'screenColor', 'accentColor', 'text', 'plan', 'groups', 'groupIndex'].includes(key))) return ws.close(1008, 'Unexpected message field');
@@ -794,7 +877,9 @@ wss.on('connection', (ws) => {
       ws.reconnectToken = issueToken({ role: 'audience', room: ws.room.id, instance: ws.room.instance, session: crypto.randomUUID(), ...(ws.groupIndex === null ? {} : { groupIndex: ws.groupIndex }) }, Math.max(1, ws.room.expiresAt - Date.now()));
       if (ws.room.waiting.size === 0) ws.room.syncTest = { ...ws.room.syncTest, active: false, completed: true };
       ws.room.sequence++;
-      send(ws, { type: 'joined', reconnectToken: ws.reconnectToken, groupIndex: ws.groupIndex ?? null, state: roomState(ws.room, ws.groupIndex ?? null, null, false, true) }); publishPresence(ws.room); return;
+      send(ws, { type: 'joined', reconnectToken: ws.reconnectToken, groupIndex: ws.groupIndex ?? null, state: roomState(ws.room, ws.groupIndex ?? null, null, false, true) });
+      if (ws.room.status === 'running' && ws.room.liveAudio) sendLatestLiveAudio(ws, JSON.stringify({ ...ws.room.liveAudio, updatedAt: serverNow() }));
+      publishPresence(ws.room); return;
     }
     if (ws.role === 'operator' && message.type === 'command') {
       if (!validateCommand(message)) return send(ws, { type: 'error', message: 'Invalid command structure', command: typeof message.command === 'string' ? message.command.slice(0, 32) : 'unknown', commandId: Number.isSafeInteger(message.commandId) ? message.commandId : null });
@@ -822,9 +907,10 @@ wss.on('connection', (ws) => {
   ws.on('close', () => {
     clearTimeout(helloTimer);
     clearPendingState(ws);
+    clearPendingLiveAudio(ws);
     if (ws.room && ws.role) {
       for (const [id, probe] of ws.room.clockProbes) if (probe.audience === ws || probe.operator === ws) ws.room.clockProbes.delete(id);
-      if (ws.role === 'operator') ws.room.operators.delete(ws);
+      if (ws.role === 'operator') { ws.room.operators.delete(ws); if (ws.room.liveAudio) clearLiveAudio(ws.room); }
       else { ws.room.waiting.delete(ws); ws.room.audience.delete(ws); if (ws.room.waiting.size === 0 && ws.room.syncTest.active) ws.room.syncTest = { ...ws.room.syncTest, active: false, completed: true }; }
       if (!shuttingDown) publishPresence(ws.room);
     }

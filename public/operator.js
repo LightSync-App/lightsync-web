@@ -9,6 +9,7 @@ import { initializeEffectsStudio } from './effects-studio.js';
 import { createOperatorDiagnosticsRecorder } from './operator-diagnostics.js?v=diagnostics-1';
 import { createLightSyncAuthClient } from './managed-auth.js';
 import { readVerifiedAuth } from './auth-session.js';
+import { discardDisplayVideoAndGetAudio } from './live-audio-capture.js';
 const $=(selector)=>document.querySelector(selector);
 const localUiPreview=['localhost','127.0.0.1','::1'].includes(location.hostname)&&new URLSearchParams(location.search).get('ui-preview')==='1';
 let hostLoginIntroTimer=null;
@@ -48,6 +49,8 @@ let showTimecodeFrame=0,showTimecodeMode='idle',showTimecodeBaseMs=0,showTimecod
 let authClient=null,legacyMigrationRequired=false;
 const diagnosticsRecorder=createOperatorDiagnosticsRecorder();
 let diagnosticsSampleTimer=null,operatorConnectionState='disconnected';
+const LIVE_AUDIO_OPT_IN_KEY='lightsync.experimental.live-audio.enabled.v1';
+let liveAudioOptedIn=false,liveAudioSession=null,liveAudioPendingContext=null,liveAudioPendingStream=null,liveAudioGeneration=0,liveAudioStartPending=false,liveAudioBeatTimes=[],liveAudioPeriodMs=500,liveAudioBeatAt=0,liveAudioLastSentAt=-Infinity,liveAudioLastSignature='',liveAudioPending=null,liveAudioFlushTimer=0;
 function toast(message){if(/could not|failed|unavailable|error|invalid|expired|not available/i.test(message))diagnosticsRecorder.recordActivity('Operator error notice');toastNode.textContent=message;toastNode.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>toastNode.classList.remove('show'),2600)}
 function restoreScheduledTrack(context=audioContext){if(!context||context!==audioContext||context.state!=='running'||document.hidden||currentState?.status!=='running'||!trackReadyForPlan||trackSourceMode==='preview')return;if(trackSourceMode==='scheduled')stopTrackSource();scheduleTrack(currentState)}
 function createAudioContext(){const AudioCtx=window.AudioContext||window.webkitAudioContext;if(!AudioCtx)return null;const context=new AudioCtx();context.addEventListener('statechange',()=>restoreScheduledTrack(context));return context}
@@ -100,7 +103,7 @@ async function refreshAccount(){
   }
 }
 function clearOperatorSession(){try{sessionStorage.removeItem('crowdsync.operator');sessionStorage.removeItem('crowdsync.operator.step')}catch{}session=null}
-function returnToHostSetup(message){if(roomClosed)finishDiagnosticsRecording();clearOperatorSession();roomClosed=false;setup.classList.remove('hidden');consoleView.classList.add('hidden');$('#desk-steps').classList.add('hidden');$('#show-timecode').classList.add('hidden');$('#blackout').classList.add('hidden');$('#end-show').classList.add('hidden');$('#connection').classList.add('hidden');showTimecodeMode='idle';showTimecodeBaseMs=0;if(message)toast(message)}
+function returnToHostSetup(message){stopLiveAudio({broadcast:false,status:'Show closed. Live audio stopped.'});if(roomClosed)finishDiagnosticsRecording();clearOperatorSession();roomClosed=false;setup.classList.remove('hidden');consoleView.classList.add('hidden');$('#desk-steps').classList.add('hidden');$('#show-timecode').classList.add('hidden');$('#blackout').classList.add('hidden');$('#end-show').classList.add('hidden');$('#connection').classList.add('hidden');showTimecodeMode='idle';showTimecodeBaseMs=0;if(message)toast(message)}
 async function restoreOperatorSession(){let candidate;try{const stored=sessionStorage.getItem('crowdsync.operator');if(!stored)return;candidate=JSON.parse(stored);if(!/^\d{6}$/.test(candidate?.room?.id)||typeof candidate?.token!=='string'||!candidate.token||!candidate.room.syncTest){returnToHostSetup();return}}catch{returnToHostSetup();return}try{const response=await fetch('/api/operator/state',{headers:{Authorization:`Bearer ${candidate.token}`},credentials:'same-origin',cache:'no-store'});if(response.status===401||response.status===404){returnToHostSetup('That show has ended. Reopen it from your show library or start a new one.');return}if(!response.ok)throw new Error('Could not verify the saved show');const data=await response.json();if(data.state?.id!==candidate.room.id){returnToHostSetup('That show has ended. Reopen it from your show library or start a new one.');return}session={...candidate,room:data.state};try{sessionStorage.setItem('crowdsync.operator',JSON.stringify(session))}catch{}showConsole()}catch{session=candidate;showConsole()}}
 async function requireAuthClient(){
   if(!authClient)await refreshAccount();
@@ -111,7 +114,7 @@ function renderAccountShowLibrary(data){accountShows=data.shows||[];const list=$
 async function loadAccountShows(){const response=await accountFetch('/api/account/shows');if(!response.ok)throw new Error('Could not load saved shows');renderAccountShowLibrary(await response.json())}
 async function continueAccountShow(id,button){button.disabled=true;try{const response=await accountFetch(`/api/account/shows/${encodeURIComponent(id)}/continue`,{method:'POST'});const data=await response.json();if(!response.ok)throw new Error(data.error||'Could not open this show');openRoom(data)}catch(error){toast(error.message)}finally{button.disabled=false}}
 async function deleteAccountShow(id,button){const show=accountShows.find(item=>item.id===id);if(!show||!confirm(`Delete the saved setup for “${show.name}”? An already open room will keep running.`))return;button.disabled=true;try{const response=await accountFetch(`/api/account/shows/${encodeURIComponent(id)}`,{method:'DELETE'});const data=await response.json();if(!response.ok)throw new Error(data.error||'Could not delete this show');await loadAccountShows();toast('Saved show deleted')}catch(error){toast(error.message)}finally{button.disabled=false}}
-function setConnection(state){operatorConnectionState=state;diagnosticsRecorder.recordConnection(state);const node=$('#connection'),labels={connecting:'CONNECTING',authenticating:'AUTHENTICATING',connected:'CONNECTED',reconnecting:'RECONNECTING',unavailable:'ROOM UNAVAILABLE',misconfigured:'ORIGIN MISMATCH'};node.textContent=labels[state]||'DISCONNECTED';node.classList.remove('online','offline','authenticating','unavailable');if(state==='connected')node.classList.add('online');else if(state==='authenticating')node.classList.add('authenticating');else if(state==='unavailable'||state==='misconfigured')node.classList.add('unavailable');else node.classList.add('offline');$('#network-health').textContent=state==='connected'?(Number.isFinite(bestRtt)?'ONLINE · CLOCK SAMPLED':'ONLINE · MEASURING'):state==='unavailable'?'ROOM UNAVAILABLE':state==='misconfigured'?'ORIGIN MISMATCH · CHECK PUBLIC_BASE_URL':state==='authenticating'?'AUTHENTICATING':state==='connecting'?'CONNECTING':'RECONNECTING';$('#blackout').disabled=state!=='connected'}
+function setConnection(state){operatorConnectionState=state;diagnosticsRecorder.recordConnection(state);const node=$('#connection'),labels={connecting:'CONNECTING',authenticating:'AUTHENTICATING',connected:'CONNECTED',reconnecting:'RECONNECTING',unavailable:'ROOM UNAVAILABLE',misconfigured:'ORIGIN MISMATCH'};node.textContent=labels[state]||'DISCONNECTED';node.classList.remove('online','offline','authenticating','unavailable');if(state==='connected')node.classList.add('online');else if(state==='authenticating')node.classList.add('authenticating');else if(state==='unavailable'||state==='misconfigured')node.classList.add('unavailable');else node.classList.add('offline');$('#network-health').textContent=state==='connected'?(Number.isFinite(bestRtt)?'ONLINE · CLOCK SAMPLED':'ONLINE · MEASURING'):state==='unavailable'?'ROOM UNAVAILABLE':state==='misconfigured'?'ORIGIN MISMATCH · CHECK PUBLIC_BASE_URL':state==='authenticating'?'AUTHENTICATING':state==='connecting'?'CONNECTING':'RECONNECTING';$('#blackout').disabled=state!=='connected';if(state!=='connected'&&liveAudioSession)stopLiveAudio({broadcast:false,status:'Control connection lost. Audio reactions stopped; the show continues.'});updateLiveAudioControls()}
 function formatRate(rate){const ms=Math.round(1000/Math.max(.25,Number(rate)||.25));return `${ms} ms · ${(ms/1000).toFixed(2)} s`}
 function updateShowAmbient(state,visual=state){const active=state?.status==='running',effect=active?(visual?.effect||state.effect||'pulse'):'off',primary=visual?.screenColor||state?.screenColor||'#d7d4cb',accent=visual?.accentColor||state?.accentColor||'#9d9b92',signature=[effect,primary,accent,active].join('|');if(signature===ambientSignature)return;ambientSignature=signature;document.body.dataset.ambient=active?'running':'off';document.body.dataset.ambientEffect=effect;document.body.style.setProperty('--ambient-primary',primary);document.body.style.setProperty('--ambient-accent',accent);if(active&&!ambientTimer)ambientTimer=setInterval(()=>{if(!currentState||currentState.status!=='running'){clearInterval(ambientTimer);ambientTimer=null;updateShowAmbient(currentState);return}const now=performance.now()+serverOffset,visualState=currentState.showPlan?showStateAt(currentState,now):currentState;updateShowAmbient(currentState,visualState)},250);if(!active&&ambientTimer){clearInterval(ambientTimer);ambientTimer=null}}
 function formatShowTimecode(ms){const totalSeconds=Math.max(0,Math.floor(ms/1000));const hours=Math.floor(totalSeconds/3600);const minutes=Math.floor((totalSeconds%3600)/60);const seconds=totalSeconds%60;return [hours,minutes,seconds].map(value=>String(value).padStart(2,'0')).join(':')}
@@ -177,6 +180,154 @@ function tickCrowdPreview(now){
   const grids=groups.length?[...$('#section-crowd-previews').querySelectorAll('[data-group-index]')]:[$('#crowd-preview')];for(const grid of grids){const groupIndex=grid.dataset.groupIndex===undefined?null:Number(grid.dataset.groupIndex),cells=grid.children,total=cells.length,governors=grid._governors||previewGovernors;for(let i=0;i<total;i++){const lightState=showStateAt(previewState,time,groupIndex),wanted=sampleTorch(lightState,time,(i+1)*733,i,total),lit=governors[i](wanted,time,state.enhancedProtection),cell=cells[i],cue=plan?showStateAt(previewState,time,groupIndex):lightState,primary=cue.screenColor||state.screenColor||'#25c3e8',accent=cue.accentColor||state.accentColor||'#a855f7',keyframed=Number.isSafeInteger(cue.beatIndex)&&cue.beatIndex>=0,sparkle=['sparkle','twinkle','rapidSparkle'].includes(cue.effect),color=previewMode==='torch'?'#f6f8ff':keyframed?(cue.beatIndex%2?accent:primary):sparkle&&((i+Math.floor(time/Math.max(250,1000/(cue.rate||1))))%2===0)?accent:primary;cell.style.setProperty('--cell-color',color);cell.classList.toggle('lit',lit);cell.classList.toggle('crowd-live',state.status==='running');cell.classList.toggle('group-lit',cue.group!==null&&cue.group===groupIndex)}}
 }
 function command(name,payload={}){if(localUiPreview){toast('Local UI preview only; no room controls are connected.');return false}if(roomClosed){toast('This show room is no longer available. Start a new show.');return false}if(!controllerAuthenticated||!socket||socket.readyState!==WebSocket.OPEN){toast('Reconnecting to the control room…');return false}if(!Number.isSafeInteger(commandId)||commandId<0||commandId>=Number.MAX_SAFE_INTEGER){toast('Control sequence is out of range. Start a new show to continue.');logEvent(`Control not sent (${name}): command sequence is out of range`);return false}commandId++;if(session){session.commandId=commandId;try{sessionStorage.setItem('crowdsync.operator',JSON.stringify(session))}catch{}}try{socket.send(JSON.stringify({type:'command',command:name,commandId,...payload}));return true}catch(error){toast('Control update could not be sent');return false}}
+function setLiveAudioStatus(message,error=false){const status=$('#live-audio-status');if(!status)return;status.textContent=message;status.setAttribute('role',error?'alert':'status')}
+function updateLiveAudioControls(){
+  const start=$('#live-audio-start'),stop=$('#live-audio-stop'),refresh=$('#live-audio-refresh'),device=$('#live-audio-device'),source=$('#live-audio-source'),hint=$('#live-audio-display-hint');
+  if(!start||!stop||!refresh||!device||!source)return;
+  const displaySource=source.value==='display',deviceLabel=device.closest('label');
+  if(deviceLabel)deviceLabel.classList.toggle('hidden',displaySource);
+  refresh.hidden=displaySource;
+  if(hint)hint.hidden=!displaySource;
+  const mediaDevices=navigator.mediaDevices,sourceAvailable=displaySource?!!mediaDevices?.getDisplayMedia:!!mediaDevices?.getUserMedia;
+  start.disabled=!liveAudioOptedIn||!controllerAuthenticated||currentState?.status!=='running'||localUiPreview||liveAudioStartPending||!!liveAudioSession||!sourceAvailable;
+  stop.disabled=!liveAudioSession&&!liveAudioStartPending;
+  refresh.disabled=!liveAudioOptedIn||liveAudioStartPending||!!liveAudioSession||!mediaDevices?.getUserMedia;
+  device.disabled=!liveAudioOptedIn||liveAudioStartPending||!!liveAudioSession;
+  source.disabled=!liveAudioOptedIn||liveAudioStartPending||!!liveAudioSession;
+}
+function stopLiveAudio({broadcast=true,status='Stopped. The show continues.'}={}){
+  liveAudioGeneration++;
+  clearTimeout(liveAudioFlushTimer);liveAudioFlushTimer=0;liveAudioPending=null;
+  const active=liveAudioSession;liveAudioSession=null;liveAudioStartPending=false;
+  liveAudioBeatTimes=[];liveAudioBeatAt=0;liveAudioPeriodMs=500;liveAudioLastSignature='';
+  if(broadcast&&controllerAuthenticated&&socket?.readyState===WebSocket.OPEN)try{socket.send(JSON.stringify({type:'live-audio-stop'}))}catch{}
+  if(active){active.node.port.onmessage=null;try{active.node.port.close()}catch{}try{active.source.disconnect()}catch{}try{active.node.disconnect()}catch{}try{active.sink.disconnect()}catch{}active.stream.getTracks().forEach(track=>track.stop());void active.context.close().catch(()=>{})}
+  liveAudioPendingStream?.getTracks().forEach(track=>track.stop());liveAudioPendingStream=null;
+  if(liveAudioPendingContext&&liveAudioPendingContext!==active?.context)void liveAudioPendingContext.close().catch(()=>{});
+  liveAudioPendingContext=null;
+  setLiveAudioStatus(status);updateLiveAudioControls();
+}
+function failLiveAudio(message){
+  stopLiveAudio({status:message});
+  setLiveAudioStatus(message,true);toast(message);logEvent(`Live audio stopped · ${message}`);
+}
+function sendLiveAudioUpdate(update){
+  if(!liveAudioSession||!liveAudioOptedIn||currentState?.status!=='running'||!controllerAuthenticated||socket?.readyState!==WebSocket.OPEN){liveAudioPending=null;return}
+  const signature=`${update.bass}:${update.mid}:${update.treble}:${update.periodMs}:${update.beatAt}:${update.beatLocked}`,pendingSignature=liveAudioPending?`${liveAudioPending.bass}:${liveAudioPending.mid}:${liveAudioPending.treble}:${liveAudioPending.periodMs}:${liveAudioPending.beatAt}:${liveAudioPending.beatLocked}`:'';
+  if(signature===liveAudioLastSignature||signature===pendingSignature)return;
+  liveAudioPending=update;
+  const flush=()=>{
+    liveAudioFlushTimer=0;
+    if(!liveAudioPending||!liveAudioSession||!controllerAuthenticated||socket?.readyState!==WebSocket.OPEN)return;
+    const elapsed=performance.now()-liveAudioLastSentAt;
+    if(elapsed<205){liveAudioFlushTimer=setTimeout(flush,Math.ceil(205-elapsed));return}
+    if(socket.bufferedAmount>16_384){liveAudioFlushTimer=setTimeout(flush,200);return}
+    const latest=liveAudioPending;liveAudioPending=null;
+    try{socket.send(JSON.stringify({type:'live-audio',...latest}));liveAudioLastSentAt=performance.now();liveAudioLastSignature=`${latest.bass}:${latest.mid}:${latest.treble}:${latest.periodMs}:${latest.beatAt}:${latest.beatLocked}`}
+    catch{failLiveAudio('The live connection was lost. Audio reactions stopped; the show continues.')}
+  };
+  if(!liveAudioFlushTimer)liveAudioFlushTimer=setTimeout(flush,Math.max(0,205-(performance.now()-liveAudioLastSentAt)));
+}
+function handleLiveAudioAnalysis(result,generation){
+  if(!result||generation!==liveAudioGeneration||!liveAudioSession)return;
+  const now=performance.now()+serverOffset;
+  if(result.beat){
+    if(liveAudioBeatAt){
+      const interval=now-liveAudioBeatAt;
+      if(interval>=333&&interval<=1500){liveAudioBeatTimes.push(interval);if(liveAudioBeatTimes.length>4)liveAudioBeatTimes.shift();const sorted=[...liveAudioBeatTimes].sort((a,b)=>a-b);liveAudioPeriodMs=Math.round(sorted[Math.floor(sorted.length/2)])}
+    }
+    liveAudioBeatAt=now;
+  }
+  sendLiveAudioUpdate({bass:result.bass,mid:result.mid,treble:result.treble,periodMs:Math.max(333,Math.min(1500,liveAudioPeriodMs)),beatAt:Math.round(liveAudioBeatAt||now),beatLocked:liveAudioBeatAt>0});
+}
+async function enumerateLiveAudioDevices(){
+  if(!navigator.mediaDevices?.enumerateDevices)throw new Error('Audio input selection is unavailable in this browser.');
+  const devices=await navigator.mediaDevices.enumerateDevices(),inputs=devices.filter(item=>item.kind==='audioinput');
+  const select=$('#live-audio-device'),selected=select.value;
+  const liveAudioDevices=inputs.map((input,index)=>({id:input.deviceId,label:input.label||`Audio input ${index+1}`}));
+  select.replaceChildren(new Option('Default input',''),...liveAudioDevices.map(input=>new Option(input.label,input.id)));
+  if(liveAudioDevices.some(input=>input.id===selected))select.value=selected;
+  if(!liveAudioDevices.length)throw new Error('No audio inputs were found. Connect a mixer/interface and refresh inputs.');
+  return liveAudioDevices.length;
+}
+async function refreshLiveAudioDevices(){
+  if(!navigator.mediaDevices?.getUserMedia)throw new Error('USB/microphone input is unavailable in this browser.');
+  const permissionStream=await navigator.mediaDevices.getUserMedia({audio:true});
+  try{const count=await enumerateLiveAudioDevices();setLiveAudioStatus(`${count} audio input${count===1?'':'s'} found. Choose the mixer/interface input.`)}
+  finally{permissionStream.getTracks().forEach(track=>track.stop())}
+}
+async function startLiveAudio(){
+  if(!liveAudioOptedIn||liveAudioSession||liveAudioStartPending)return;
+  if(currentState?.status!=='running'||!controllerAuthenticated){setLiveAudioStatus('Start the show and reconnect the control room before enabling live reactions.',true);return}
+  const displaySource=$('#live-audio-source').value==='display',mediaDevices=navigator.mediaDevices;
+  if(!globalThis.isSecureContext||!mediaDevices||(displaySource?!mediaDevices.getDisplayMedia:!mediaDevices.getUserMedia)){failLiveAudio('Audio capture is unavailable in this browser or requires a secure context. The show continues without audio reactions.');return}
+  const AudioContextClass=window.AudioContext||window.webkitAudioContext;
+  if(!AudioContextClass){failLiveAudio('This browser does not support audio analysis. The show continues without audio reactions.');return}
+  liveAudioStartPending=true;updateLiveAudioControls();const generation=++liveAudioGeneration;let stream=null,context=null,source=null,node=null,sink=null;
+  const releasePending=()=>{if(stream)stream.getTracks().forEach(track=>track.stop());if(source)try{source.disconnect()}catch{}if(node)try{node.disconnect()}catch{}if(sink)try{sink.disconnect()}catch{}if(context)void context.close().catch(()=>{});if(liveAudioPendingStream===stream)liveAudioPendingStream=null;if(liveAudioPendingContext===context)liveAudioPendingContext=null};
+  try{
+    context=new AudioContextClass();liveAudioPendingContext=context;
+    if(!context.audioWorklet)throw new Error('AudioWorklet is unavailable');
+    const capturePromise=displaySource
+      ?mediaDevices.getDisplayMedia({video:true,audio:true,systemAudio:'include'})
+      :mediaDevices.getUserMedia({audio:{...($('#live-audio-device').value?{deviceId:{exact:$('#live-audio-device').value}}:{}),channelCount:1,echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    const resumePromise=context.resume().then(()=>null,error=>error);
+    stream=await capturePromise;
+    liveAudioPendingStream=stream;
+    if(generation!==liveAudioGeneration){releasePending();return}
+    const audioTrack=displaySource?discardDisplayVideoAndGetAudio(stream):stream.getAudioTracks()[0];
+    if(!audioTrack)throw new Error('The selected source did not provide an audio track.');
+    if(generation!==liveAudioGeneration){releasePending();return}
+    await context.audioWorklet.addModule('/assets/live-audio-worklet.js');
+    if(generation!==liveAudioGeneration){releasePending();return}
+    const resumeError=await resumePromise;if(generation!==liveAudioGeneration){releasePending();return}
+    if(resumeError)throw resumeError;
+    if(context.state!=='running')throw new Error('The browser suspended audio analysis.');
+    source=context.createMediaStreamSource(stream);node=new AudioWorkletNode(context,'lightsync-live-audio',{numberOfInputs:1,numberOfOutputs:1,outputChannelCount:[1]});sink=context.createGain();sink.gain.value=0;
+    source.connect(node);node.connect(sink);sink.connect(context.destination);
+    liveAudioSession={stream,context,source,node,sink,sourceMode:displaySource?'display':'device'};liveAudioPendingContext=null;liveAudioPendingStream=null;liveAudioLastSentAt=-Infinity;liveAudioLastSignature='';liveAudioBeatAt=0;liveAudioPeriodMs=500;liveAudioBeatTimes=[];
+    node.port.onmessage=event=>handleLiveAudioAnalysis(event.data,generation);
+    audioTrack.addEventListener('ended',()=>{if(generation===liveAudioGeneration)failLiveAudio('The selected audio source ended. Audio reactions stopped; the show continues.')},{once:true});
+    audioTrack.addEventListener('mute',()=>{if(generation===liveAudioGeneration)failLiveAudio('The selected audio source was muted or lost. Audio reactions stopped; the show continues.')},{once:true});
+    context.addEventListener('statechange',()=>{if(generation===liveAudioGeneration&&context.state!=='running')failLiveAudio('Audio analysis stopped unexpectedly. The show continues without reactions.')});
+    if(!displaySource)try{await enumerateLiveAudioDevices()}catch{}
+    setLiveAudioStatus(displaySource?'Browser audio active. The video track was discarded; only quantized beat and frequency-band levels are shared.':'Live input active. Audio stays on this controller; only quantized beat and frequency-band levels are shared.');
+  }catch(error){
+    releasePending();
+    if(generation===liveAudioGeneration){
+      const noAudio=error?.message==='The selected source did not provide shareable audio.'||error?.message==='The selected source did not provide an audio track.';
+      const reason=noAudio?'The selected browser surface did not provide audio. Try another tab/window or switch to USB/microphone input.':`Could not start ${displaySource?'browser audio capture':'the selected audio input'} (${error?.name||'browser error'}). Check permission/source and try again; the show continues.`;
+      failLiveAudio(reason);
+    }
+  }finally{if(generation===liveAudioGeneration){liveAudioStartPending=false;updateLiveAudioControls()}}
+}
+function initializeLiveAudioSettings(){
+  const optIn=$('#live-audio-opt-in');
+  if(!optIn)return;
+  try{liveAudioOptedIn=localStorage.getItem(LIVE_AUDIO_OPT_IN_KEY)==='1'}catch{liveAudioOptedIn=false}
+  optIn.checked=liveAudioOptedIn;updateLiveAudioControls();
+  if(!liveAudioSession)setLiveAudioStatus(liveAudioOptedIn?'Opted in. Audio is not active until you press Start.':'Off. Select an input and opt in to use this experimental feature.');
+}
+document.addEventListener('lightsync:preferences-open',initializeLiveAudioSettings);
+document.addEventListener('change',event=>{
+  if(event.target.id==='live-audio-source'){
+    setLiveAudioStatus(event.target.value==='display'?'Browser capture opens the browser picker and may not provide audio for every surface.':'USB/microphone input selected.');
+    updateLiveAudioControls();
+    return;
+  }
+  if(event.target.id!=='live-audio-opt-in')return;
+  liveAudioOptedIn=event.target.checked;
+  try{localStorage.setItem(LIVE_AUDIO_OPT_IN_KEY,liveAudioOptedIn?'1':'0')}catch{}
+  if(!liveAudioOptedIn)stopLiveAudio({status:'Opted out. Audio reactions stopped; the show continues.'});
+  else setLiveAudioStatus('Opted in. Audio is not active until you press Start.');
+  updateLiveAudioControls();
+});
+document.addEventListener('click',event=>{
+  const id=event.target.closest('button')?.id;
+  if(id==='live-audio-refresh')refreshLiveAudioDevices().catch(error=>failLiveAudio(error.message));
+  else if(id==='live-audio-start')void startLiveAudio();
+  else if(id==='live-audio-stop')stopLiveAudio();
+});
 function logEvent(message){diagnosticsRecorder.recordActivity(message);const log=$('#activity-log');if(!log)return;const item=document.createElement('li');item.textContent=`${new Date().toLocaleTimeString([], {hour:'2-digit',minute:'2-digit',second:'2-digit'})} · ${message}`;log.prepend(item);while(log.children.length>30)log.lastElementChild.remove()}
 function finishDiagnosticsRecording(){if(diagnosticsSampleTimer!==null){clearInterval(diagnosticsSampleTimer);diagnosticsSampleTimer=null}const report=diagnosticsRecorder.finish();const button=$('#controller-preferences');button.classList.remove('is-recording');button.setAttribute('aria-pressed','false');button.title='Settings · Hold for 1 second to start diagnostics recording';button.setAttribute('aria-label','Settings; hold for 1 second to record diagnostics');if(!report)return;const blob=new Blob([JSON.stringify(report,null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const link=document.createElement('a');link.href=url;link.download=`lightsync-diagnostics-${report.startedAt.replace(/[:.]/g,'-')}.json`;document.body.append(link);link.click();link.remove();setTimeout(()=>URL.revokeObjectURL(url),1000)}
 function startDiagnosticsRecording(){if(!session||roomClosed){toast('Open a show before starting diagnostics recording');return false}if(!diagnosticsRecorder.start())return false;const button=$('#controller-preferences');button.classList.add('is-recording');button.setAttribute('aria-pressed','true');button.title='Diagnostics recording active · End Show downloads the report';button.setAttribute('aria-label','Diagnostics recording active; End Show downloads the report');diagnosticsRecorder.recordConnection(operatorConnectionState);if(currentState)diagnosticsRecorder.recordState(currentState);if(Number.isFinite(bestRtt))diagnosticsRecorder.recordTiming(bestRtt,serverOffset);diagnosticsSampleTimer=setInterval(()=>{if(currentState)diagnosticsRecorder.recordState(currentState);if(Number.isFinite(bestRtt))diagnosticsRecorder.recordTiming(bestRtt,serverOffset)},10000);logEvent('Diagnostics recording started');return true}
@@ -266,7 +417,7 @@ function seekTrackBy(deltaMs){if(!trackBuffer)return;const mode=$('#track-play-m
 function seekTimelinePreview(timeMs,commit=false){if(!trackBuffer)return;const offset=Math.max(0,Math.min(Math.max(0,trackBuffer.duration-.05),timeMs/1000));if($('#track-play-mode').value==='live'&&localPlan&&['running','paused'].includes(currentState?.status)){if(commit)seekEveryoneTo(offset*1000);return}previewStartedAt=performance.now()-offset*1000;timelineScrubMode=true;if(trackSourceMode==='preview'){if(commit){if(previewPaused){previewAudioOffsetMs=offset*1000;setKeyframePlaybackTime(offset*1000)}else void startPreviewAt(offset)}}else if(currentState?.status==='running'){if(commit){if(trackSourceMode==='scheduled')stopTrackSource();void startPreviewAt(offset)}}else setKeyframePlaybackTime(offset*1000)}
 window.addEventListener('lightsync:timeline-seek',event=>{if(Number.isFinite(event.detail?.timeMs))seekTimelinePreview(event.detail.timeMs,event.detail?.commit===true)});
 function scheduleTrack(state){if(trackSourceMode==='preview')return;if(!trackReadyForPlan||!trackBuffer||!audioContext||state.status!=='running'||!state.showPlan){if(trackSourceMode==='scheduled')stopTrackSource();return}if(audioContext.state!=='running')return;const scheduleKey=`${state.epoch}:${state.showPlan.anchorMs||0}:${state.showPlan.durationMs}`;if(trackSource&&audioScheduledEpoch===scheduleKey)return;stopTrackSource();const elapsed=performance.now()+serverOffset-state.startedAt-(state.showPlan.anchorMs||0),when=audioContext.currentTime+Math.max(0,-elapsed)/1000,offset=Math.max(0,elapsed)/1000;if(offset>=trackBuffer.duration)return;const source=audioContext.createBufferSource();source.buffer=trackBuffer;source.connect(audioContext.destination);source.onended=()=>{if(trackSource===source){trackSource=null;trackSourceMode='';audioScheduledEpoch=null;updateMusicPlayLabel()}};try{source.start(when,offset);trackSource=source;trackSourceMode='scheduled';audioScheduledEpoch=scheduleKey;updateMusicPlayLabel()}catch{if(trackSource===source)trackSource=null;trackSourceMode='';audioScheduledEpoch=null;try{source.disconnect()}catch{}toast('Local track could not be synchronized. Try previewing it first.')}}
-function renderSync(state){const test=state.syncTest;$('#waiting-count').textContent=`${state.waiting} waiting to sync`;$('#sync-status').textContent=test.active?'Automatically syncing waiting guests':state.waiting?'Starting automatic sync':test.completed?'Audience timing aligned':'Automatic sync starts when guests join';if(test.active)syncStartPending=false;$('#start').disabled=state.status==='running'||(state.status!=='blackout'&&(!test.completed||test.active||state.waiting>0));$('#audience-ready').textContent=test.active?'SYNC IN PROGRESS':test.completed?(state.waiting?'GUESTS STILL SYNCING':'SYNC COMPLETE'):'WAITING FOR GUESTS';$('#live-status').textContent=state.status==='running'?'SHOW LIVE':state.status==='paused'?'PAUSED':state.status==='blackout'?'BLACKOUT ACTIVE':'STANDING BY';$('#live-status').classList.toggle('live-chip',state.status==='running');if(test.active){if(test.testId!==renderSync.testId){renderSync.testId=test.testId;lastBeepBeat=-1}runSyncAnimation()}else{cancelAnimationFrame(syncFrame);$('#crowd-preview').classList.remove('sync-flash')}}
+function renderSync(state){const test=state.syncTest;$('#waiting-count').textContent=`${state.waiting} waiting to sync`;$('#sync-status').textContent=test.active?'Automatically syncing waiting guests':state.waiting?'Starting automatic sync':test.completed?'Audience timing aligned':'Automatic sync starts when guests join';if(test.active)syncStartPending=false;$('#start').disabled=state.status==='running'||(state.status!=='blackout'&&(!test.completed||test.active||state.waiting>0));$('#audience-ready').textContent=test.active?'SYNC IN PROGRESS':test.completed?(state.waiting?'GUESTS STILL SYNCING':'SYNC COMPLETE'):'WAITING FOR GUESTS';$('#live-status').textContent=state.status==='running'?'SHOW LIVE':state.status==='paused'?'PAUSED':state.status==='blackout'?'BLACKOUT ACTIVE':'STANDING BY';$('#live-status').classList.toggle('live-chip',state.status==='running');if(state.status!=='running'&&liveAudioSession)stopLiveAudio({status:'Show paused or stopped. Audio reactions stopped; the show continues.'});updateLiveAudioControls();if(test.active){if(test.testId!==renderSync.testId){renderSync.testId=test.testId;lastBeepBeat=-1}runSyncAnimation()}else{cancelAnimationFrame(syncFrame);$('#crowd-preview').classList.remove('sync-flash')}}
 function render(state){if(Number.isSafeInteger(state.sequence)&&state.sequence<lastStateSequence)return;const previous=currentState;syncShowTimecode(previous,state);currentState=state;updateShowAmbient(state,state);syncPlanFromState(state);renderGroups(state);const groupSignature=JSON.stringify((state.groups||[]).map(({index,name})=>[index,name]));if(groupSignature!==renderedGroupSignature){renderedGroupSignature=groupSignature;renderCueList()}if(Number.isSafeInteger(state.sequence)){lastStateSequence=state.sequence;$('#state-sequence').textContent=String(state.sequence)}$('#connected-count').textContent=String(state.audience+state.waiting);if(previous){if(previous.status!==state.status)logEvent(`Show state: ${state.status}`);if(previous.audience!==state.audience||previous.waiting!==state.waiting)logEvent(`Audience: ${state.audience} joined · ${state.waiting} awaiting sync`);if(previous.effect!==state.effect)logEvent(`Effect selected: ${EFFECTS.find(x=>x[0]===state.effect)?.[1]||state.effect}`);if(previous.torchEnabled!==state.torchEnabled)logEvent(`Device light output ${state.torchEnabled?'allowed':'disabled'}`);}$('#room-name').textContent=state.name;$('#room-id').textContent=`ROOM ${state.id}`;$('#room-code').textContent=state.id;$('#audience-count').textContent=state.audience;const status=$('#status');status.textContent=state.status==='running'?'SHOW LIVE':state.status==='paused'?'PAUSED':state.status==='blackout'?'BLACKOUT':'STANDING BY';status.className=`status-pill ${state.status}`;$('#start').querySelector('span').textContent=state.status==='paused'?'Resume show':state.status==='blackout'?'Clear blackout':'Start show';$('#preview-label').textContent=state.status==='blackout'?'BLACKOUT ACTIVE':state.status==='running'?'SHOW RUNNING · PREVIEW ONLY':'LIGHTS STANDING BY';const clipCount=localPlan?.clips?.length||0,cueCount=localPlan?.cues?.length||0;$('.preview-effect-name').textContent=localPlan?Array.isArray(localPlan.clips)?`Light score · ${clipCount} effect clips`:`Light score · ${cueCount} cues`: `${EFFECTS.find(x=>x[0]===state.effect)?.[1]||state.effect} · ${state.effect==='solid'?'STEADY':formatRate(state.rate)}`;renderCrowdPreview(state);$('#torch-toggle').checked=!!state.torchEnabled;$('#screen-mode-toggle').checked=!!state.screenMode;$('#screen-color').value=state.screenColor||'#25c3e8';$('#accent-color').value=state.accentColor||'#a855f7';$('#protection-toggle').checked=!!state.enhancedProtection;$('#pause').disabled=state.status!=='running';$('#stop').disabled=state.status==='idle';renderEffects(state);const max=maxRateForEffect(state.effect,state.enhancedProtection),slider=$('#rate'),rateSupported=max>0;slider.disabled=!rateSupported;slider.min=String(rateSupported?Math.ceil(1000/Math.max(.25,max)/10)*10:667);slider.max='4000';if(document.activeElement!==slider)slider.value=String(Math.round(1000/Math.max(.25,state.rate||.25)/10)*10);$('#rate-value').textContent=rateSupported?formatRate(state.rate):'STEADY';const energyLevel=Math.max(1,Math.min(6,Math.round(1+(Number(slider.max)-Number(slider.value))/Math.max(1,Number(slider.max)-Number(slider.min))*5))),energyNames=['','Ambient','Gentle','Flowing','Lively','Intense','Maximum'];$('#energy').disabled=!rateSupported;$('#energy').value=String(energyLevel);$('#energy-value').textContent=`${energyLevel} · ${energyNames[energyLevel]}`;$('#rate-help').textContent=rateSupported?`Fastest cycle interval ${formatRate(max)} for this pattern with ${state.enhancedProtection?'enhanced protection on':'enhanced protection off'}.`:'Solid stays on for the cue; no flash rate is used.';renderSync(state);if(state.waiting>0&&!state.syncTest.active&&state.status!=='blackout')void ensureSyncStarted();if(state.status==='running')scheduleTrack(state);else if(audioScheduledEpoch!==null)stopTrackSource();updateMusicPlayLabel()}
 function playBeep(){if(!audioContext||audioContext.state!=='running')return;const start=audioContext.currentTime,osc=audioContext.createOscillator(),gain=audioContext.createGain();osc.type='sine';osc.frequency.value=880;gain.gain.setValueAtTime(.0001,start);gain.gain.exponentialRampToValueAtTime(.14,start+.006);gain.gain.exponentialRampToValueAtTime(.0001,start+.095);osc.connect(gain);gain.connect(audioContext.destination);osc.start(start);osc.stop(start+.1)}
 function runSyncAnimation(){cancelAnimationFrame(syncFrame);if(!currentState?.syncTest.active)return;syncFrame=requestAnimationFrame(runSyncAnimation);const test=currentState.syncTest,now=performance.now()+serverOffset,elapsed=now-test.startedAt;if(elapsed<0){$('#crowd-preview')?.classList.remove('sync-flash');return}const phase=((elapsed%1000)+1000)%1000,beat=Math.floor(elapsed/1000);if(phase>=500&&beat!==lastBeepBeat){lastBeepBeat=beat;playBeep()}$('#crowd-preview')?.classList.toggle('sync-flash',phase>=500&&phase<630)}
