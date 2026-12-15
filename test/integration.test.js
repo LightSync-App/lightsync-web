@@ -82,7 +82,7 @@ test('Managed Auth protects room creation and proxies same-origin auth requests'
   assert.deepEqual(authRequests.at(-1),{method:'POST',url:'/db/sign-up/email',origin:base});
 });
 
-test('saved shows are isolated by account and reopen with the saved safe configuration', async (t) => {
+test('saved shows keep their room code and reopen with the saved safe configuration', async (t) => {
   const port=await freePort(),base=`http://127.0.0.1:${port}`,token=await accountToken();
   const child=spawn(process.execPath,['src/server.js'],{env:{...process.env,HOST:'127.0.0.1',PORT:String(port),PUBLIC_BASE_URL:base,DATABASE_URL:'',NODE_ENV:'test'},stdio:'ignore'});
   t.after(()=>child.kill());await waitForServer(base,child);
@@ -94,18 +94,40 @@ test('saved shows are isolated by account and reopen with the saved safe configu
   const mutationHeaders={Authorization:`Bearer ${token}`,Origin:base};
   const libraryResponse=await fetch(`${base}/api/account/shows`,{headers});assert.equal(libraryResponse.status,200);
   const library=await libraryResponse.json();assert.equal(library.persistence,'temporary');assert.equal(library.shows.length,1);
-  const saved=library.shows[0];assert.equal(saved.name,'Friday lights');assert.equal(saved.activeRoom.code,created.room.id);
+  const saved=library.shows[0];assert.equal(saved.name,'Friday lights');assert.equal(saved.activeRoom.code,created.room.id);assert.equal(saved.roomCode,created.room.id);
   const otherHeaders={Authorization:`Bearer ${await accountToken('another-account')}`,Origin:base};
   const wrongContinue=await fetch(`${base}/api/account/shows/${saved.id}/continue`,{method:'POST',headers:otherHeaders});assert.equal(wrongContinue.status,404,await wrongContinue.text());
   const wrongDelete=await fetch(`${base}/api/account/shows/${saved.id}`,{method:'DELETE',headers:otherHeaders});assert.equal(wrongDelete.status,404,await wrongDelete.text());
   const changed=await fetch(`${base}/api/operator/command`,{method:'POST',headers:{Authorization:`Bearer ${created.token}`,'Content-Type':'application/json'},body:JSON.stringify({command:'screen-colors',commandId:1,screenColor:'#6f54e8',accentColor:'#28d7bf'})});
   assert.equal(changed.status,200);
-  const ended=await fetch(`${base}/api/operator/close`,{method:'POST',headers:{Authorization:`Bearer ${created.token}`}});assert.equal(ended.status,200);
+  const rotatedResponse=await fetch(`${base}/api/operator/rotate-code`,{method:'POST',headers:{Authorization:`Bearer ${created.token}`}});assert.equal(rotatedResponse.status,200);
+  const rotated=await rotatedResponse.json();assert.notEqual(rotated.room.id,created.room.id);
+  assert.equal((await fetch(`${base}/api/rooms/${created.room.id}`)).status,404,'rotating the saved code deactivates the old one');
+  const rotatedLibrary=await (await fetch(`${base}/api/account/shows`,{headers})).json();assert.equal(rotatedLibrary.shows[0].roomCode,rotated.room.id);
+  const ended=await fetch(`${base}/api/operator/close`,{method:'POST',headers:{Authorization:`Bearer ${rotated.token}`}});assert.equal(ended.status,200);
+  assert.equal((await fetch(`${base}/api/rooms/${rotated.room.id}`)).status,404,'the code is inactive while the room is closed');
+  const closedLibrary=await (await fetch(`${base}/api/account/shows`,{headers})).json();assert.equal(closedLibrary.shows[0].roomCode,rotated.room.id);assert.equal(closedLibrary.shows[0].activeRoom,null);
   const reopenedResponse=await fetch(`${base}/api/account/shows/${saved.id}/continue`,{method:'POST',headers:mutationHeaders});assert.equal(reopenedResponse.status,200);
-  const reopened=await reopenedResponse.json();assert.notEqual(reopened.room.id,created.room.id);assert.equal(reopened.room.screenColor,'#6f54e8');assert.equal(reopened.room.accentColor,'#28d7bf');assert.equal(reopened.room.torchEnabled,true);assert.equal(reopened.room.screenMode,false);assert.equal(reopened.room.effect,'solid');assert.equal(reopened.room.rate,0);
+  const reopened=await reopenedResponse.json();assert.equal(reopened.room.id,rotated.room.id);assert.equal(new URL(reopened.url).pathname,`/join/${rotated.room.id}`);assert.equal(reopened.room.status,'idle');assert.equal(reopened.room.audience,0);assert.equal(reopened.room.screenColor,'#6f54e8');assert.equal(reopened.room.accentColor,'#28d7bf');assert.equal(reopened.room.torchEnabled,true);assert.equal(reopened.room.screenMode,false);assert.equal(reopened.room.effect,'solid');assert.equal(reopened.room.rate,0);
   const removed=await fetch(`${base}/api/account/shows/${saved.id}`,{method:'DELETE',headers:mutationHeaders});assert.equal(removed.status,200);
   assert.equal((await (await fetch(`${base}/api/account/shows`,{headers})).json()).shows.length,0);
   assert.equal((await fetch(`${base}/api/rooms/${reopened.room.id}`)).status,200,'deleting a saved setup does not close its active room');
+});
+
+test('expired saved rooms reopen with their reserved code', async (t) => {
+  const port=await freePort(),base=`http://127.0.0.1:${port}`,token=await accountToken();
+  const child=spawn(process.execPath,['src/server.js'],{env:{...process.env,HOST:'127.0.0.1',PORT:String(port),PUBLIC_BASE_URL:base,DATABASE_URL:'',NODE_ENV:'test',LIGHTSYNC_TEST_ROOM_TTL_MS:'1000'},stdio:'ignore'});
+  t.after(()=>child.kill());await waitForServer(base,child);
+  const created=await create(base,'Pep rally');
+  const headers={Authorization:`Bearer ${token}`,Origin:base};
+  const library=await (await fetch(`${base}/api/account/shows`,{headers})).json();
+  const saved=library.shows[0];assert.equal(saved.roomCode,created.room.id);
+  const expiryDeadline=Date.now()+5000;
+  while(Date.now()<expiryDeadline&&(await fetch(`${base}/api/rooms/${created.room.id}`)).status!==404)await new Promise(resolve=>setTimeout(resolve,50));
+  assert.equal((await fetch(`${base}/api/rooms/${created.room.id}`)).status,404,'expired room stops accepting guests');
+  const reopenedResponse=await fetch(`${base}/api/account/shows/${saved.id}/continue`,{method:'POST',headers});
+  assert.equal(reopenedResponse.status,200);
+  const reopened=await reopenedResponse.json();assert.equal(reopened.room.id,created.room.id);assert.equal(reopened.room.status,'idle');
 });
 
 function connect(base, role, room, token, extra = {}) {
@@ -138,7 +160,8 @@ test('HTTP and WebSocket room lifecycle, timing, reconnect, and authorization', 
   const reconnectModule=await fetch(`${base}/assets/operator-connection.js`);assert.equal(reconnectModule.status,200);assert.match(reconnectModule.headers.get('content-type'),/javascript/);assert.match(await reconnectModule.text(),/classifyOperatorDisconnect/);const lucideModule=await fetch(`${base}/assets/lucide.js`);assert.equal(lucideModule.status,200);assert.match(await lucideModule.text(),/globe:/);
   const safetyModule=await fetch(`${base}/assets/safety.js`);assert.equal(safetyModule.status,200);assert.match(await safetyModule.text(),/export function sampleTorch/);const torchActuator=await fetch(`${base}/assets/torch-actuator.js`);assert.equal(torchActuator.status,200);assert.match(await torchActuator.text(),/while \(track && track.readyState !== 'ended' && desired !== enabled\)/);
   const homeModule=await fetch(`${base}/assets/home.js`);assert.equal(homeModule.status,200);assert.match(await homeModule.text(),/setTheme/);const loginModule=await fetch(`${base}/assets/login.js`);assert.equal(loginModule.status,200);const loginModuleText=await loginModule.text();assert.match(loginModuleText,/signIn\.email/);assert.match(loginModuleText,/signIn\.social\(\{provider:'google'/);assert.match(loginModuleText,/lightsync\.host-login-intro\.v1/);assert.match(loginModuleText,/login-account-check/);assert.match(loginModuleText,/navigatingToHost=true/);const operatorModule=await fetch(`${base}/assets/operator.js`);assert.equal(operatorModule.status,200);const operatorModuleText=await operatorModule.text();assert.match(operatorModuleText,/readVerifiedAuth/);assert.doesNotMatch(operatorModuleText,/authClient\.token\(/);const diagnosticsModule=await fetch(`${base}/assets/operator-diagnostics.js`);assert.equal(diagnosticsModule.status,200);assert.match(await diagnosticsModule.text(),/createOperatorDiagnosticsRecorder/);const authSessionModule=await fetch(`${base}/assets/auth-session.js`);assert.equal(authSessionModule.status,200);assert.match(await authSessionModule.text(),/api\/auth\/token/);
-  const styles=await fetch(`${base}/assets/styles.css`);assert.equal(styles.status,200);const stylesText=await styles.text();assert.match(stylesText,/operator-page\[data-ambient=running\]/);assert.match(stylesText,/home-page\[data-theme=light\]/);assert.match(stylesText,/home-primary-action[^}]*border-radius:0/);assert.match(stylesText,/host-login-intro\.is-exiting \.host-login-intro-scale[^}]*filter:blur\(2px\)/);assert.match(stylesText,/\.host-login-intro-logo\{[^}]*width:clamp\(100px,13vh,140px\)/);assert.match(stylesText,/host-login-outline-draw/);assert.match(stylesText,/host-login-fill-up/);assert.match(stylesText,/stroke-dasharray:900/);assert.doesNotMatch(stylesText,/repeating-linear-gradient\(to bottom,#000 0 1px/);assert.match(stylesText,/\.brand-icon\{[^}]*font:800 25px/);assert.match(stylesText,/prefers-reduced-motion:reduce[^}]*animation:none!important/);
+  const styles=await fetch(`${base}/assets/styles.css`);assert.equal(styles.status,200);const stylesText=await styles.text();assert.match(stylesText,/operator-page\[data-ambient=running\]/);assert.match(stylesText,/home-page\[data-theme=light\]/);assert.match(stylesText,/home-primary-action[^}]*border-radius:0/);assert.match(stylesText,/host-login-intro\.is-exiting \.host-login-intro-scale[^}]*filter:blur\(2px\)/);assert.match(stylesText,/\.host-login-intro-logo\{[^}]*width:clamp\(100px,13vh,140px\)/);assert.match(stylesText,/host-login-outline-draw/);assert.match(stylesText,/host-login-fill-up/);assert.match(stylesText,/stroke-dasharray:900/);assert.doesNotMatch(stylesText,/repeating-linear-gradient\(to bottom,#000 0 1px/);assert.match(stylesText,/\.brand-icon\{[^}]*font:800 25px/);assert.match(stylesText,/\.home-page \.home-topbar \.brand-icon:after\{content:none!important\}/);assert.match(stylesText,/prefers-reduced-motion:reduce[^}]*animation:none!important/);
+  const audienceTheme=await fetch(`${base}/assets/audience-theme.css?v=lightsync-audience-brand-6`);assert.equal(audienceTheme.status,200);assert.match(audienceTheme.headers.get('content-type'),/text\/css/);assert.equal(audienceTheme.headers.get('cache-control'),'public, max-age=31536000, immutable');assert.match(await audienceTheme.text(),/--aud-accent: #a994ff/);
   const icon=await fetch(`${base}/favicon.svg`);assert.equal(icon.status,200);assert.match(icon.headers.get('content-type'),/image\/svg\+xml/);const iconSvg=await icon.text();assert.match(iconSvg,/font-family="Inter, Arial, sans-serif"/);assert.match(iconSvg,/font-weight="800"/);assert.match(iconSvg,/linearGradient/);assert.match(iconSvg,/>Ls<\/text>/);assert.doesNotMatch(iconSvg,/#e52dc7|5865f2/);const previewQr=await fetch(`${base}/assets/preview-qr.svg`);assert.equal(previewQr.status,200);assert.match(previewQr.headers.get('content-type'),/image\/svg\+xml/);assert.match(await previewQr.text(),/^<svg\b/);const introBootstrap=await fetch(`${base}/assets/host-intro-bootstrap.js`);assert.equal(introBootstrap.status,200);assert.match(introBootstrap.headers.get('content-type'),/javascript/);assert.match(await introBootstrap.text(),/host-login-intro-pending/);for(const asset of ['keyframe-editor.js','controller-workspace.js','lucide.js','torch-actuator.js'])assert.equal((await fetch(`${base}/assets/${asset}`)).status,200);assert.equal((await fetch(`${base}/assets/custom-effect-maker.js`)).status,404);
   const effectsStudio=await fetch(`${base}/assets/effects-studio.js`);assert.equal(effectsStudio.status,200);assert.match(await effectsStudio.text(),/export function initializeEffectsStudio/);
   assert.match(loginModuleText,/fadeLoginCheckOut/);assert.match(loginModuleText,/lightsync\.login-check-transition\.v1/);assert.match(stylesText,/html\.login-checking\.login-check-exit \.login-account-check/);assert.match(stylesText,/html\.login-check-arriving body/);const loginArrivalBootstrap=await fetch(`${base}/assets/host-intro-bootstrap.js`);assert.match(await loginArrivalBootstrap.text(),/login-check-arriving/);
@@ -206,25 +229,35 @@ test('HTTP and WebSocket room lifecycle, timing, reconnect, and authorization', 
   assert.equal(livePlanState.state.status,'running');assert.equal(livePlanState.state.startedAt,started.state.startedAt);assert.equal(livePlanState.state.epoch,started.state.epoch);
   await nextMessage(operator,m=>m.type==='ack'&&m.command==='show-plan');
   await new Promise(resolve=>setTimeout(resolve,3_900));const anchoredLiveState=await(await fetch(`${base}/api/operator/state`,{headers:{Authorization:`Bearer ${roomA.token}`} })).json();assert.equal(anchoredLiveState.state.status,'running','an offset timeline must receive its full duration after the anchor');
+  const loopingPlan={durationMs:1_000,loop:true,clips:[
+    {at:0,endAt:1_000,effect:'pulse',rate:1.2,screenColor:'#ff315a',accentColor:'#ffd21f',group:null},
+  ]};
+  operator.send(JSON.stringify({type:'command',command:'show-plan',plan:loopingPlan,commandId:26}));
+  const loopingAck=await nextMessage(operator,m=>(m.type==='ack'||m.type==='error')&&m.commandId===26);
+  assert.equal(loopingAck.type,'ack',loopingAck.message||'looping effect plans should be accepted');
+  await nextMessage(audience,m=>m.state?.showPlan?.loop===true);
+  await new Promise(resolve=>setTimeout(resolve,1_300));
+  const stillLooping=await(await fetch(`${base}/api/operator/state`,{headers:{Authorization:`Bearer ${roomA.token}`}})).json();
+  assert.equal(stillLooping.state.status,'running','a selected custom effect keeps the show running across score loops');
   await new Promise(resolve=>setTimeout(resolve,60));
-  operator.send(JSON.stringify({type:'command',command:'marquee',text:'GO TEAM!',commandId:26}));
+  operator.send(JSON.stringify({type:'command',command:'marquee',text:'GO TEAM!',commandId:27}));
   await nextMessage(operator,m=>m.type==='ack'&&m.command==='marquee');
   const messageState=await nextMessage(audience,m=>m.state?.marquee==='GO TEAM!');assert.equal(messageState.state.marquee,'GO TEAM!');
   audience.close();if(!audience.__closed)await once(audience,'close');
   audience=await connect(base,'audience',roomA.room.id,undefined,{reconnectToken:joined.reconnectToken});const reconnected=await nextMessage(audience,m=>m.type==='welcome');
   assert.equal(reconnected.state.status,'running');assert.equal(reconnected.state.marquee,'GO TEAM!');assert.equal(typeof reconnected.audienceIndex,'number');assert.equal(reconnected.state.waiting,0);
   const late=await connect(base,'audience',roomA.room.id);const lateState=await nextMessage(late,m=>m.type==='welcome');assert.equal(lateState.state.status,'running');
-  operator.send(JSON.stringify({type:'command',command:'blackout',commandId:27}));
+  operator.send(JSON.stringify({type:'command',command:'blackout',commandId:28}));
   const dark=await nextMessage(audience,m=>m.type==='blackout');assert.equal(dark.state.status,'blackout');
   assert.ok(dark.state.pausedAt>=0,'blackout must preserve a resumable show timestamp');
   assert.equal(protocolGate.accept(JSON.parse(JSON.stringify(dark.state))),true);
   assert.equal(protocolGate.accept(JSON.parse(JSON.stringify(started.state))),false,'a delayed active snapshot must not replace the blackout snapshot');
-  operator.send(JSON.stringify({type:'command',command:'resume',commandId:28}));
+  operator.send(JSON.stringify({type:'command',command:'resume',commandId:29}));
   const resumed=await nextMessage(audience,m=>m.state?.status==='running');assert.equal(resumed.state.status,'running');assert.equal(resumed.state.pausedAt,0);
   const otherOperator=await connect(base,'operator',roomB.room.id,roomA.token);
   if(!otherOperator.__closed)await once(otherOperator,'close');assert.equal(otherOperator.__closed,true);
   const cross=await fetch(`${base}/api/operator/state`,{headers:{Authorization:`Bearer ${roomA.token}`}});assert.equal((await cross.json()).state.id,roomA.room.id);
-  operator.send(JSON.stringify({type:'command',command:'stop',commandId:29}));
+  operator.send(JSON.stringify({type:'command',command:'stop',commandId:30}));
   const ended=await nextMessage(audience,m=>m.type==='stop');assert.equal(ended.state.status,'idle');
   assert.equal(protocolGate.accept(JSON.parse(JSON.stringify(ended.state))),true);
   assert.equal(protocolGate.accept(JSON.parse(JSON.stringify(dark.state))),false,'a delayed blackout snapshot must not replace the newer stopped state');
@@ -234,6 +267,16 @@ test('HTTP and WebSocket room lifecycle, timing, reconnect, and authorization', 
   assert.equal(recoveredAfterStop.state.status,'idle');
   assert.equal(protocolGate.accept(JSON.parse(JSON.stringify(recoveredAfterStop.state))),true);
   assert.equal(protocolGate.accept(JSON.parse(JSON.stringify(started.state))),false,'reconnect recovery must not allow an old active snapshot');
+  await new Promise(resolve=>setTimeout(resolve,1_000));
+  const clipPlan={durationMs:90_000,clips:[
+    {at:0,endAt:30_000,effect:'pulse',rate:1.2,screenColor:'#ff315a',accentColor:'#ffd21f',group:null},
+    {at:15_000,endAt:45_000,effect:'sparkle',rate:1.2,screenColor:'#25c3e8',accentColor:'#a855f7',group:null},
+  ]};
+  operator.send(JSON.stringify({type:'command',command:'show-plan',plan:clipPlan,commandId:31}));
+  const clipPlanAck=await nextMessage(operator,m=>(m.type==='ack'||m.type==='error')&&m.commandId===31);
+  assert.equal(clipPlanAck.type,'ack',clipPlanAck.message||'clip plan should be accepted');
+  const acceptedClipPlan=await nextMessage(audience,m=>m.state?.showPlan?.clips?.length===2);
+  assert.equal(acceptedClipPlan.state.showPlan.durationMs,90_000);
   const idleOperator=await connect(base,'operator',roomB.room.id,roomB.token);
   await nextMessage(idleOperator,m=>m.type==='welcome');
   idleOperator.send(JSON.stringify({type:'command',command:'blackout',commandId:1}));
@@ -296,8 +339,8 @@ test('production security headers and health diagnostics are constrained', async
   const port=await freePort(),base=`http://127.0.0.1:${port}`;
   const child=spawn(process.execPath,['src/server.js'],{env:{...process.env,HOST:'127.0.0.1',PORT:String(port),PUBLIC_BASE_URL:'https://lightsync.example',NEON_AUTH_BASE_URL:'https://auth.example.test/db',NEON_AUTH_JWKS_URL:'https://auth.example.test/db/.well-known/jwks.json',SESSION_SECRET:'test-secret-for-production-config-1234567890',NODE_ENV:'production'},stdio:'ignore'});
   t.after(()=>child.kill());await waitForServer(base,child);
-  const response=await fetch(`${base}/health`),health=await response.json();assert.equal(health.ok,true);assert.equal('process' in health,false);assert.equal('rooms' in health,false);assert.match(response.headers.get('strict-transport-security'),/max-age=31536000/);
-  const operatorAsset=await fetch(`${base}/assets/operator.js`);assert.equal(operatorAsset.headers.get('cache-control'),'no-store');
+  const response=await fetch(`${base}/health`),health=await response.json();assert.equal(health.ok,true);assert.equal('process' in health,false);assert.equal('rooms' in health,false);assert.match(response.headers.get('strict-transport-security'),/max-age=31536000/);assert.equal(response.headers.get('cache-control'),'no-store');
+  const operatorAsset=await fetch(`${base}/assets/operator.js`);assert.equal(operatorAsset.headers.get('cache-control'),'no-store');const versionedOperatorAsset=await fetch(`${base}/assets/operator.js?v=test-build-1`);assert.equal(versionedOperatorAsset.status,200);assert.equal(versionedOperatorAsset.headers.get('cache-control'),'public, max-age=31536000, immutable');const malformedVersionedAsset=await fetch(`${base}/assets/operator.js?v=not%20a%20version`);assert.equal(malformedVersionedAsset.headers.get('cache-control'),'no-store');
   const operatorPage=await fetch(`${base}/host`);assert.equal(operatorPage.headers.get('cache-control'),'no-store');
 });
 

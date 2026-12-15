@@ -197,6 +197,13 @@ test('show A replay cannot affect show B or a recreated room through serialized 
   assert.equal((await fetch(`${base}/api/rooms/${roomId}`)).status, 404, 'expiry sweep must remove the room');
   await expired;
 
+  const authToken = await hostToken(new URL(authBase).origin);
+  const savedShowsResponse = await fetch(`${base}/api/account/shows`, { headers: { authorization: `Bearer ${authToken}` } });
+  const savedShows = await savedShowsResponse.json();
+  const savedRoomA = savedShows.shows.find(show => show.name === 'Room A');
+  assert.ok(savedRoomA);
+  const deleteSavedRoomA = await fetch(`${base}/api/account/shows/${savedRoomA.id}`, { method: 'DELETE', headers: { authorization: `Bearer ${authToken}`, origin: base } });
+  assert.equal(deleteSavedRoomA.status, 200, 'release the expired saved code before testing code reuse');
   const roomB = await createRoom('Room B');
   const lookupB = await (await fetch(`${base}/api/rooms/${roomId}`)).json();
   assert.notEqual(roomB.room.instance, roomA.room.instance);

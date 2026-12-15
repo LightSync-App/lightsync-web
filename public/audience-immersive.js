@@ -15,7 +15,7 @@ function setTheme(theme) {
   try { localStorage.setItem(THEME_KEY, theme); } catch {}
   themeButtons.forEach((button, index) => button?.setAttribute('aria-pressed', String((index === 0 ? 'dark' : 'light') === theme)));
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = theme === 'light' ? '#f2f1ec' : '#090909';
+  if (meta) meta.content = theme === 'light' ? '#f3f2f8' : '#090a11';
 }
 try { setTheme(localStorage.getItem(THEME_KEY) === 'light' ? 'light' : 'dark'); } catch { setTheme('dark'); }
 themeButtons[0]?.addEventListener('click', () => setTheme('dark'));

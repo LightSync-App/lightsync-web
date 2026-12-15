@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BEAT_PULSE_MS, decodeBeatMap, decodeBeatStyles, normalizeShowPlan, sampleTorch, showStateAt } from '../src/safety.js';
+import { BEAT_PULSE_MS, blendShowColors, decodeBeatMap, decodeBeatStyles, MAX_EFFECT_CLIPS, normalizeShowPlan, sampleTorch, showStateAt } from '../src/safety.js';
 import { buildMusicPlan, detectBeatTimes, encodeBeatMap } from '../public/show-planner.js';
 import { cleanTrackTitle } from '../public/music-playlist.js';
 
@@ -108,6 +108,49 @@ test('live score anchors preserve the shared show clock and offset beat pulses',
   assert.equal(showStateAt(state, 14_500).beatPulseAt, 14_500);
   assert.equal(showStateAt(state, 14_500).startedAt, 14_000);
   assert.equal(normalizeShowPlan({ ...normalized.plan, anchorMs: 12 * 60 * 60 * 1000 + 1 }).ok, false);
+});
+
+test('effect clips overlap, blend colors, and stay scoped to their audience lane', () => {
+  const result = normalizeShowPlan({ durationMs: Number.MAX_SAFE_INTEGER, clips: [
+    { at: 0, endAt: 10_000, effect: 'pulse', rate: 1, screenColor: '#ff0000', accentColor: '#ff0000', group: null },
+    { at: 5_000, endAt: 15_000, effect: 'solid', rate: 0, screenColor: '#0000ff', accentColor: '#0000ff', group: 0 },
+  ] });
+  assert.equal(result.ok, true);
+  const state = { status: 'running', torchEnabled: true, startedAt: 20_000, enhancedProtection: true, showPlan: result.plan };
+  const north = showStateAt(state, 26_000, 0), south = showStateAt(state, 26_000, 1);
+  assert.equal(north.activeCues.length, 2);
+  assert.equal(north.screenColor, '#800080');
+  assert.equal(south.activeCues.length, 1);
+  assert.equal(south.screenColor, '#ff0000');
+  assert.equal(sampleTorch({ ...north, activeCues: [north.activeCues[0]] }, 26_500), false);
+  assert.equal(sampleTorch(north, 26_500), true);
+  assert.equal(showStateAt(state, 35_000, 0).status, 'idle');
+  assert.equal(blendShowColors([{ screenColor: '#000000' }, { screenColor: '#ffffff' }]), '#808080');
+});
+
+test('looping effect clips wrap for audience output and reset torch phase each cycle', () => {
+  const result = normalizeShowPlan({ durationMs: 1_000, loop: true, clips: [
+    { at: 0, endAt: 1_000, effect: 'pulse', rate: 1.2, screenColor: '#ff315a', accentColor: '#ffd21f', group: null },
+  ] });
+  assert.equal(result.ok, true);
+  assert.equal(result.plan.loop, true);
+  const state = { status: 'running', torchEnabled: true, startedAt: 5_000, showPlan: result.plan };
+  const secondCycle = showStateAt(state, 6_000);
+  assert.equal(secondCycle.activeCues[0].at, 1_000);
+  assert.equal(secondCycle.screenColor, '#ff315a');
+  assert.equal(sampleTorch(secondCycle, 6_000), true);
+  assert.equal(normalizeShowPlan({ ...result.plan, loop: 'yes' }).ok, false);
+  assert.equal(normalizeShowPlan({ durationMs: 1_000, loop: true, cues: [{ at: 0, effect: 'pulse', rate: 1, screenColor: '#ff315a', accentColor: '#ffd21f', group: null }] }).ok, false);
+});
+
+test('effect clip plans reject mixed, out-of-bounds, and oversized schedules', () => {
+  const clip = { at: 0, endAt: 1_000, effect: 'pulse', rate: 1, screenColor: '#25c3e8', accentColor: '#a855f7', group: null };
+  assert.equal(normalizeShowPlan({ durationMs: 10_000, clips: [clip], cues: [{ at: 0, effect: 'pulse', rate: 1, screenColor: '#25c3e8', accentColor: '#a855f7', group: null }] }).ok, false);
+  assert.equal(normalizeShowPlan({ durationMs: 1_000, clips: [{ ...clip, endAt: 1_001 }] }).ok, false);
+  assert.equal(normalizeShowPlan({ durationMs: 10_000, clips: Array.from({ length: MAX_EFFECT_CLIPS + 1 }, (_unused) => clip) }).ok, false);
+  const maximum = { durationMs: 100_000, clips: Array.from({ length: MAX_EFFECT_CLIPS }, (_unused, index) => ({ at: index * 1_000, endAt: index * 1_000 + 1_000, effect: 'rapidSparkle', rate: 3, screenColor: '#abcdef', accentColor: '#abcdef', group: 5 })) };
+  assert.ok(JSON.stringify(maximum).length < 8_192);
+  assert.equal(normalizeShowPlan(maximum).ok, true);
 });
 
 test('download-style filenames become readable local playlist titles', () => {

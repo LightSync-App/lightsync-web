@@ -4,6 +4,7 @@
 |---|---|---|
 | Operator room creation and private room token | Implemented | Existing HTTP integration coverage |
 | Join URL and QR generation | Implemented | Existing integration checks URL and PNG data URL |
+| Saved show room-code reuse | Implemented | Saved codes remain reserved after close/expiry; reopening restores the same code in a fresh idle room. PostgreSQL is required to retain saved codes across server restarts. |
 | Home screen host/join paths and six-digit code | Implemented | Room code is also used in QR and join URL |
 | Controller-started sync test | Implemented | Repeating beep/pulse; waiting guests adjust offset and confirm before joining |
 | Audience consent and output selection | Implemented | Guests choose screen or torch in Settings; unavailable/denied torch can fall back to screen |
@@ -31,12 +32,12 @@
 | Controller session expiry and revocation | Implemented | HMAC role/room/instance/expiry checks; room closure and expiry close existing sockets |
 | Reconnect replay defense | Implemented | Monotonic room-scoped command IDs persist in the controller tab session |
 | Controller show lease | Implemented | A 30-second heartbeat lease pauses running output after controller loss |
-| Browser security headers | Implemented | CSP, framing, MIME, referrer, resource and permissions policies; production HSTS |
+| Browser security headers | Implemented | CSP, framing, MIME, referrer, resource and permissions policies; production HSTS; only explicitly versioned static assets receive one-year immutable browser caching, so bump their `?v=` token when content changes |
 | WebSocket resource bounds | Implemented | 5,000 connections, 200 messages per 10 seconds per socket, 1 MiB queued-output cap, ping/pong cleanup |
 | Capacity harness | Implemented | `npm run load`; localhost WebSocket burst, cue fan-out, and blackout fan-out |
 | Audience video capture or retention | Not implemented | No recording, upload, media storage, or review feature |
-| Room close and expiration | Implemented | Room credentials end on close or 12-hour expiration |
-| Uploaded audio, server-side audio processing, durable room persistence, OSC/MIDI | Not implemented | Audio selection/playback and saved scores are browser-local; room state remains ephemeral |
+| Room close and expiration | Implemented | Live room credentials end on close or 12-hour expiration; a saved show’s code can be reactivated by its owner |
+| Uploaded audio, server-side audio processing, durable live-room persistence, OSC/MIDI | Not implemented | Audio selection/playback and saved scores are browser-local; live room state remains ephemeral |
 | Production HTTPS deployment | Documented, not exercised | Requires reverse proxy and external configuration |
 | Real-device accessibility and torch behavior | Not verified | Requires testing on supported phone/browser combinations |
 
