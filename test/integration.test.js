@@ -156,10 +156,10 @@ test('HTTP and WebSocket room lifecycle, timing, reconnect, and authorization', 
   const securityHeaders=await fetch(base);assert.equal(securityHeaders.headers.get('x-content-type-options'),'nosniff');assert.equal(securityHeaders.headers.get('x-frame-options'),'DENY');assert.equal(securityHeaders.headers.get('cross-origin-opener-policy'),'same-origin');assert.equal(securityHeaders.headers.get('cache-control'),'no-store');assert.match(securityHeaders.headers.get('content-security-policy'),/frame-ancestors 'none'/);assert.match(securityHeaders.headers.get('content-security-policy'),/style-src 'self' https:\/\/fonts\.googleapis\.com/);assert.match(securityHeaders.headers.get('content-security-policy'),/font-src 'self' https:\/\/fonts\.gstatic\.com/);assert.doesNotMatch(securityHeaders.headers.get('content-security-policy'),/unsafe-inline/);assert.equal(securityHeaders.headers.get('access-control-allow-origin'),null);
   const home=await fetch(base);assert.equal(home.status,200);const homeHtml=await home.text();assert.match(homeHtml,/home-hero/);assert.match(homeHtml,/Host a show/);assert.match(homeHtml,/href="\/login"/);assert.match(homeHtml,/Six-digit show code/);assert.match(homeHtml,/theme-toggle/);assert.match(homeHtml,/How it works/);
   const loginPage=await fetch(`${base}/login`);assert.equal(loginPage.status,200);assert.equal(loginPage.headers.get('cache-control'),'no-store');const loginHtml=await loginPage.text();assert.match(loginHtml,/type="module" src="\/assets\/login\.js(?:\?[^\"]*)?"/);assert.match(loginHtml,/aria-label="LightSync home"><span class="brand-icon" aria-hidden="true">Ls<\/span><\/a>/);assert.doesNotMatch(loginHtml,/class="login-nav"|aria-label="Account navigation"/);assert.match(loginHtml,/id="login-account-check"[^>]*role="status"[^>]*aria-live="polite"/);assert.match(loginHtml,/class="login-check-logo host-login-intro-logo"/);assert.match(loginHtml,/class="login-check-orb login-check-orb-violet"/);assert.match(loginHtml,/Checking your LightSync Account/);assert.match(loginHtml,/class="login-check-progress"/);assert.doesNotMatch(loginHtml,/login-check-panel/);assert.match(loginHtml,/id="login-page" class="operator-shell" hidden/);assert.doesNotMatch(loginHtml,/class="brand-light"/);assert.match(loginHtml,/family=Inter:wght@800/);assert.match(loginHtml,/Sign in to LightSync/);assert.match(loginHtml,/Sign in with email/);assert.match(loginHtml,/New to LightSync\? Create an account/);assert.match(loginHtml,/Other Options/);assert.match(loginHtml,/id="account-auth-form"/);assert.match(loginHtml,/type="email"/);assert.match(loginHtml,/type="password"/);assert.match(loginHtml,/id="verify-email-form"/);assert.match(loginHtml,/id="google-icon"/);assert.doesNotMatch(loginHtml,/google-g-logo\.png/);assert.match(loginHtml,/Continue with Google/);assert.match(loginHtml,/href="\/host"/);
-  const hostPage=await fetch(`${base}/host`);assert.equal(hostPage.status,200);const hostHtml=await hostPage.text();assert.match(hostHtml,/Automatic sync starts when guests join/);assert.match(hostHtml,/AUTO MEDIAN/);assert.doesNotMatch(hostHtml,/id="sync-start"/);assert.doesNotMatch(hostHtml,/custom-effect-step-form|custom-effect-timeline|custom-effect-maker/i);assert.match(hostHtml,/class="card color-palette-card"/);assert.doesNotMatch(hostHtml,/effect-node-canvas|effect-graph-card/);assert.match(hostHtml,/id="keyframe-timeline-window-content"/);assert.match(hostHtml,/type="module" src="\/assets\/operator\.js\?v=section-name-validation-1"/);assert.match(hostHtml,/src="\/assets\/host-intro-bootstrap\.js/);assert.match(hostHtml,/id="host-login-intro"/);assert.match(hostHtml,/<svg id="host-login-intro-logo" class="host-login-intro-logo" viewBox="0 0 160 160" aria-hidden="true">/);assert.match(hostHtml,/<text class="host-login-intro-outline"[^>]*>Ls<\/text>/);assert.match(hostHtml,/<text class="host-login-intro-fill"[^>]*>Ls<\/text>/);assert.match(hostHtml,/id="host-auth-guard"/);assert.doesNotMatch(hostHtml,/id="account-auth-form"/);assert.doesNotMatch(hostHtml,/id="verify-email-form"/);assert.doesNotMatch(hostHtml,/Continue with Google/);assert.doesNotMatch(hostHtml,/fancam/i);
+  const hostPage=await fetch(`${base}/host`);assert.equal(hostPage.status,200);const hostHtml=await hostPage.text();assert.match(hostHtml,/Guests can join automatically before or during the show/);assert.match(hostHtml,/BEST ROUND TRIP/);assert.match(hostHtml,/ROOM CLOCK MAP/);assert.doesNotMatch(hostHtml,/id="sync-start"/);assert.doesNotMatch(hostHtml,/custom-effect-step-form|custom-effect-timeline|custom-effect-maker/i);assert.match(hostHtml,/class="card color-palette-card"/);assert.doesNotMatch(hostHtml,/effect-node-canvas|effect-graph-card/);assert.match(hostHtml,/id="keyframe-timeline-window-content"/);assert.match(hostHtml,/type="module" src="\/assets\/operator\.js\?v=show-lifecycle-section-name-2"/);assert.match(hostHtml,/src="\/assets\/host-intro-bootstrap\.js/);assert.match(hostHtml,/id="host-login-intro"/);assert.match(hostHtml,/<svg id="host-login-intro-logo" class="host-login-intro-logo" viewBox="0 0 160 160" aria-hidden="true">/);assert.match(hostHtml,/<text class="host-login-intro-outline"[^>]*>Ls<\/text>/);assert.match(hostHtml,/<text class="host-login-intro-fill"[^>]*>Ls<\/text>/);assert.match(hostHtml,/id="host-auth-guard"/);assert.doesNotMatch(hostHtml,/id="account-auth-form"/);assert.doesNotMatch(hostHtml,/id="verify-email-form"/);assert.doesNotMatch(hostHtml,/Continue with Google/);assert.doesNotMatch(hostHtml,/fancam/i);
   const reconnectModule=await fetch(`${base}/assets/operator-connection.js`);assert.equal(reconnectModule.status,200);assert.match(reconnectModule.headers.get('content-type'),/javascript/);assert.match(await reconnectModule.text(),/classifyOperatorDisconnect/);const lucideModule=await fetch(`${base}/assets/lucide.js`);assert.equal(lucideModule.status,200);assert.match(await lucideModule.text(),/globe:/);
   const safetyModule=await fetch(`${base}/assets/safety.js`);assert.equal(safetyModule.status,200);assert.match(await safetyModule.text(),/export function sampleTorch/);const torchActuator=await fetch(`${base}/assets/torch-actuator.js`);assert.equal(torchActuator.status,200);assert.match(await torchActuator.text(),/while \(track && track.readyState !== 'ended' && desired !== enabled\)/);
-  const homeModule=await fetch(`${base}/assets/home.js`);assert.equal(homeModule.status,200);assert.match(await homeModule.text(),/setTheme/);const loginModule=await fetch(`${base}/assets/login.js`);assert.equal(loginModule.status,200);const loginModuleText=await loginModule.text();assert.match(loginModuleText,/signIn\.email/);assert.match(loginModuleText,/signIn\.social\(\{provider:'google'/);assert.match(loginModuleText,/lightsync\.host-login-intro\.v1/);assert.match(loginModuleText,/login-account-check/);assert.match(loginModuleText,/navigatingToHost=true/);const operatorModule=await fetch(`${base}/assets/operator.js`);assert.equal(operatorModule.status,200);const operatorModuleText=await operatorModule.text();assert.match(operatorModuleText,/readVerifiedAuth/);assert.match(operatorModuleText,/from '\.\/section-name\.js'/);assert.doesNotMatch(operatorModuleText,/authClient\.token\(/);const sectionNameModule=await fetch(`${base}/assets/section-name.js`);assert.equal(sectionNameModule.status,200);assert.match(await sectionNameModule.text(),/isValidSectionName/);const diagnosticsModule=await fetch(`${base}/assets/operator-diagnostics.js`);assert.equal(diagnosticsModule.status,200);assert.match(await diagnosticsModule.text(),/createOperatorDiagnosticsRecorder/);const authSessionModule=await fetch(`${base}/assets/auth-session.js`);assert.equal(authSessionModule.status,200);assert.match(await authSessionModule.text(),/api\/auth\/token/);
+  const homeModule=await fetch(`${base}/assets/home.js`);assert.equal(homeModule.status,200);assert.match(await homeModule.text(),/setTheme/);const loginModule=await fetch(`${base}/assets/login.js`);assert.equal(loginModule.status,200);const loginModuleText=await loginModule.text();assert.match(loginModuleText,/signIn\.email/);assert.match(loginModuleText,/signIn\.social\(\{provider:'google'/);assert.match(loginModuleText,/lightsync\.host-login-intro\.v1/);assert.match(loginModuleText,/login-account-check/);assert.match(loginModuleText,/navigatingToHost=true/);  const operatorModule=await fetch(`${base}/assets/operator.js`);assert.equal(operatorModule.status,200);const operatorModuleText=await operatorModule.text();assert.match(operatorModuleText,/readVerifiedAuth/);assert.match(operatorModuleText,/from '\.\/section-name\.js'/);assert.doesNotMatch(operatorModuleText,/authClient\.token\(/);const sectionNameModule=await fetch(`${base}/assets/section-name.js`);assert.equal(sectionNameModule.status,200);assert.match(await sectionNameModule.text(),/isValidSectionName/);const diagnosticsModule=await fetch(`${base}/assets/operator-diagnostics.js`);assert.equal(diagnosticsModule.status,200);assert.match(await diagnosticsModule.text(),/createOperatorDiagnosticsRecorder/);const authSessionModule=await fetch(`${base}/assets/auth-session.js`);assert.equal(authSessionModule.status,200);assert.match(await authSessionModule.text(),/api\/auth\/token/);
   const styles=await fetch(`${base}/assets/styles.css`);assert.equal(styles.status,200);const stylesText=await styles.text();assert.match(stylesText,/operator-page\[data-ambient=running\]/);assert.match(stylesText,/home-page\[data-theme=light\]/);assert.match(stylesText,/home-primary-action[^}]*border-radius:0/);assert.match(stylesText,/host-login-intro\.is-exiting \.host-login-intro-scale[^}]*filter:blur\(2px\)/);assert.match(stylesText,/\.host-login-intro-logo\{[^}]*width:clamp\(100px,13vh,140px\)/);assert.match(stylesText,/host-login-outline-draw/);assert.match(stylesText,/host-login-fill-up/);assert.match(stylesText,/stroke-dasharray:900/);assert.doesNotMatch(stylesText,/repeating-linear-gradient\(to bottom,#000 0 1px/);assert.match(stylesText,/\.brand-icon\{[^}]*font:800 25px/);assert.match(stylesText,/\.home-page \.home-topbar \.brand-icon:after\{content:none!important\}/);assert.match(stylesText,/prefers-reduced-motion:reduce[^}]*animation:none!important/);
   const audienceTheme=await fetch(`${base}/assets/audience-theme.css?v=lightsync-audience-brand-6`);assert.equal(audienceTheme.status,200);assert.match(audienceTheme.headers.get('content-type'),/text\/css/);assert.equal(audienceTheme.headers.get('cache-control'),'public, max-age=31536000, immutable');assert.match(await audienceTheme.text(),/--aud-accent: #a994ff/);
   const icon=await fetch(`${base}/favicon.svg`);assert.equal(icon.status,200);assert.match(icon.headers.get('content-type'),/image\/svg\+xml/);const iconSvg=await icon.text();assert.match(iconSvg,/font-family="Inter, Arial, sans-serif"/);assert.match(iconSvg,/font-weight="800"/);assert.match(iconSvg,/linearGradient/);assert.match(iconSvg,/>Ls<\/text>/);assert.doesNotMatch(iconSvg,/#e52dc7|5865f2/);const previewQr=await fetch(`${base}/assets/preview-qr.svg`);assert.equal(previewQr.status,200);assert.match(previewQr.headers.get('content-type'),/image\/svg\+xml/);assert.match(await previewQr.text(),/^<svg\b/);const introBootstrap=await fetch(`${base}/assets/host-intro-bootstrap.js`);assert.equal(introBootstrap.status,200);assert.match(introBootstrap.headers.get('content-type'),/javascript/);assert.match(await introBootstrap.text(),/host-login-intro-pending/);for(const asset of ['keyframe-editor.js','controller-workspace.js','lucide.js','torch-actuator.js'])assert.equal((await fetch(`${base}/assets/${asset}`)).status,200);assert.equal((await fetch(`${base}/assets/custom-effect-maker.js`)).status,404);
@@ -175,10 +175,10 @@ test('HTTP and WebSocket room lifecycle, timing, reconnect, and authorization', 
   const welcome=await nextMessage(audience,m=>m.type==='welcome');assert.equal(welcome.state.name,'Pep rally');assert.equal('participantToken' in welcome,false);
   assert.equal(typeof welcome.state.instance,'string');
   const beforeAudienceAttacks=(await (await fetch(`${base}/api/operator/state`,{headers:{Authorization:`Bearer ${roomA.token}`}})).json()).state;
-  const audienceAttacks=[['start'],['resume'],['sync-start'],['sync-stop'],['pause'],['stop'],['blackout'],['clear-blackout'],['effect',{effect:'solid',rate:.5}],['rate',{value:.5}],['protection',{enabled:false,acknowledgedRisk:true}],['torch',{enabled:true}],['screen-mode',{enabled:true}],['screen-colors',{screenColor:'#ff0000',accentColor:'#00ff00'}],['marquee',{text:'<img src=x onerror=alert(1)>'}]];
+  const audienceAttacks=[['start'],['resume'],['sync-start'],['sync-stop'],['pause'],['stop'],['effect',{effect:'solid',rate:.5}],['rate',{value:.5}],['protection',{enabled:false,acknowledgedRisk:true}],['torch',{enabled:true}],['screen-mode',{enabled:true}],['screen-colors',{screenColor:'#ff0000',accentColor:'#00ff00'}],['marquee',{text:'<img src=x onerror=alert(1)>'}]];
   for(const [command,payload={}] of audienceAttacks){const guest=await connect(base,'audience',roomA.room.id);await nextMessage(guest,m=>m.type==='welcome');guest.send(JSON.stringify({type:'command',command,commandId:1,...payload}));assert.equal((await once(guest,'close'))[0],1008)}
   const afterAudienceAttacks=(await (await fetch(`${base}/api/operator/state`,{headers:{Authorization:`Bearer ${roomA.token}`}})).json()).state;assert.equal(afterAudienceAttacks.status,beforeAudienceAttacks.status);assert.equal(afterAudienceAttacks.effect,beforeAudienceAttacks.effect);assert.equal(afterAudienceAttacks.torchEnabled,beforeAudienceAttacks.torchEnabled);
-  assert.equal((await fetch(`${base}/api/operator/command`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({command:'blackout',commandId:1})})).status,401);
+  assert.equal((await fetch(`${base}/api/operator/command`,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({command:'stop',commandId:1})})).status,401);
   assert.equal((await fetch(`${base}/api/operator/close`,{method:'POST'})).status,401);assert.equal((await fetch(`${base}/api/rooms/${roomA.room.id}`)).status,200);
   audience.send(JSON.stringify({type:'sync',clientSent:123456789.5}));
   const sync=await nextMessage(audience,m=>m.type==='sync');assert.equal(sync.clientSent,123456789.5);assert.ok(sync.serverSent>=sync.serverReceived);
@@ -247,55 +247,57 @@ test('HTTP and WebSocket room lifecycle, timing, reconnect, and authorization', 
   audience=await connect(base,'audience',roomA.room.id,undefined,{reconnectToken:joined.reconnectToken});const reconnected=await nextMessage(audience,m=>m.type==='welcome');
   assert.equal(reconnected.state.status,'running');assert.equal(reconnected.state.marquee,'GO TEAM!');assert.equal(typeof reconnected.audienceIndex,'number');assert.equal(reconnected.state.waiting,0);
   const late=await connect(base,'audience',roomA.room.id);const lateState=await nextMessage(late,m=>m.type==='welcome');assert.equal(lateState.state.status,'running');
-  operator.send(JSON.stringify({type:'command',command:'blackout',commandId:28}));
-  const dark=await nextMessage(audience,m=>m.type==='blackout');assert.equal(dark.state.status,'blackout');
-  assert.ok(dark.state.pausedAt>=0,'blackout must preserve a resumable show timestamp');
-  assert.equal(protocolGate.accept(JSON.parse(JSON.stringify(dark.state))),true);
-  assert.equal(protocolGate.accept(JSON.parse(JSON.stringify(started.state))),false,'a delayed active snapshot must not replace the blackout snapshot');
+  operator.send(JSON.stringify({type:'command',command:'pause',commandId:28}));
+  const paused=await nextMessage(audience,m=>m.state?.status==='paused');assert.equal(paused.state.status,'paused');
+  assert.ok(paused.state.pausedAt>=0,'pause must preserve the show timestamp');
+  assert.equal(protocolGate.accept(JSON.parse(JSON.stringify(paused.state))),true);
+  assert.equal(protocolGate.accept(JSON.parse(JSON.stringify(started.state))),false,'a delayed active snapshot must not replace the paused snapshot');
   operator.send(JSON.stringify({type:'command',command:'resume',commandId:29}));
-  const resumed=await nextMessage(audience,m=>m.state?.status==='running');assert.equal(resumed.state.status,'running');assert.equal(resumed.state.pausedAt,0);
+  const resumed=await nextMessage(audience,m=>m.state?.status==='running');assert.equal(resumed.state.status,'running');assert.equal(resumed.state.pausedAt,0);assert.equal(resumed.state.torchEnabled,false,'Resume restores the saved room output setting after Pause');
   const otherOperator=await connect(base,'operator',roomB.room.id,roomA.token);
   if(!otherOperator.__closed)await once(otherOperator,'close');assert.equal(otherOperator.__closed,true);
   const cross=await fetch(`${base}/api/operator/state`,{headers:{Authorization:`Bearer ${roomA.token}`}});assert.equal((await cross.json()).state.id,roomA.room.id);
   operator.send(JSON.stringify({type:'command',command:'stop',commandId:30}));
   const ended=await nextMessage(audience,m=>m.type==='stop');assert.equal(ended.state.status,'idle');
+  assert.equal(ended.state.torchEnabled,false,'Stop must disable audience light output');
+  assert.equal(ended.state.syncTest.completed,false,'a stopped show requires a fresh sync test before starting again');
   assert.equal(protocolGate.accept(JSON.parse(JSON.stringify(ended.state))),true);
-  assert.equal(protocolGate.accept(JSON.parse(JSON.stringify(dark.state))),false,'a delayed blackout snapshot must not replace the newer stopped state');
+  assert.equal(protocolGate.accept(JSON.parse(JSON.stringify(resumed.state))),false,'a delayed running snapshot must not replace the newer stopped state');
   audience.close();if(!audience.__closed)await once(audience,'close');
   audience=await connect(base,'audience',roomA.room.id,undefined,{reconnectToken:joined.reconnectToken});
   const recoveredAfterStop=await nextMessage(audience,m=>m.type==='welcome');
   assert.equal(recoveredAfterStop.state.status,'idle');
   assert.equal(protocolGate.accept(JSON.parse(JSON.stringify(recoveredAfterStop.state))),true);
   assert.equal(protocolGate.accept(JSON.parse(JSON.stringify(started.state))),false,'reconnect recovery must not allow an old active snapshot');
+  operator.send(JSON.stringify({type:'command',command:'start',commandId:31}));
+  const restarted=await nextMessage(audience,m=>m.state?.status==='running'&&m.state.sequence>recoveredAfterStop.state.sequence);
+  assert.equal(restarted.state.torchEnabled,false,'Start after Stop preserves the saved room output setting');
+  operator.send(JSON.stringify({type:'command',command:'stop',commandId:32}));
+  await nextMessage(audience,m=>m.type==='stop'&&m.state.sequence>restarted.state.sequence);
   await new Promise(resolve=>setTimeout(resolve,1_000));
   const clipPlan={durationMs:90_000,clips:[
     {at:0,endAt:30_000,effect:'pulse',rate:1.2,screenColor:'#ff315a',accentColor:'#ffd21f',group:null},
     {at:15_000,endAt:45_000,effect:'sparkle',rate:1.2,screenColor:'#25c3e8',accentColor:'#a855f7',group:null},
   ]};
-  operator.send(JSON.stringify({type:'command',command:'show-plan',plan:clipPlan,commandId:31}));
-  const clipPlanAck=await nextMessage(operator,m=>(m.type==='ack'||m.type==='error')&&m.commandId===31);
+  operator.send(JSON.stringify({type:'command',command:'show-plan',plan:clipPlan,commandId:33}));
+  const clipPlanAck=await nextMessage(operator,m=>(m.type==='ack'||m.type==='error')&&m.commandId===33);
   assert.equal(clipPlanAck.type,'ack',clipPlanAck.message||'clip plan should be accepted');
   const acceptedClipPlan=await nextMessage(audience,m=>m.state?.showPlan?.clips?.length===2);
   assert.equal(acceptedClipPlan.state.showPlan.durationMs,90_000);
   const idleOperator=await connect(base,'operator',roomB.room.id,roomB.token);
   await nextMessage(idleOperator,m=>m.type==='welcome');
   idleOperator.send(JSON.stringify({type:'command',command:'blackout',commandId:1}));
-  await nextMessage(idleOperator,m=>m.type==='ack'&&m.command==='blackout');
-  const idleBlackoutState=await(await fetch(`${base}/api/operator/state`,{headers:{Authorization:`Bearer ${roomB.token}`}})).json();
-  assert.equal(idleBlackoutState.state.status,'blackout');
-  assert.equal(idleBlackoutState.state.startedAt,0);
-  assert.equal(idleBlackoutState.state.syncTest.completed,false);
-  idleOperator.send(JSON.stringify({type:'command',command:'resume',commandId:2}));
+  const removedCommand=await nextMessage(idleOperator,m=>m.type==='error'&&m.commandId===1);
+  assert.match(removedCommand.message,/Invalid command structure/);
+  idleOperator.send(JSON.stringify({type:'command',command:'stop',commandId:2}));
+  await nextMessage(idleOperator,m=>m.type==='ack'&&m.command==='stop');
+  const stoppedIdleState=await(await fetch(`${base}/api/operator/state`,{headers:{Authorization:`Bearer ${roomB.token}`}})).json();
+  assert.equal(stoppedIdleState.state.status,'idle');
+  assert.equal(stoppedIdleState.state.torchEnabled,false);
+  assert.equal(stoppedIdleState.state.syncTest.completed,false);
+  idleOperator.send(JSON.stringify({type:'command',command:'resume',commandId:3}));
   const blockedResume=await nextMessage(idleOperator,m=>m.type==='error'&&m.command==='resume');
-  assert.equal(blockedResume.message,'No show to resume from blackout');
-  const stillBlackout=await(await fetch(`${base}/api/operator/state`,{headers:{Authorization:`Bearer ${roomB.token}`}})).json();
-  assert.equal(stillBlackout.state.status,'blackout','an idle-origin blackout must not bypass the show-start sync gate');
-  idleOperator.send(JSON.stringify({type:'command',command:'clear-blackout',commandId:3}));
-  await nextMessage(idleOperator,m=>m.type==='ack'&&m.command==='clear-blackout');
-  const clearedBlackout=await(await fetch(`${base}/api/operator/state`,{headers:{Authorization:`Bearer ${roomB.token}`}})).json();
-  assert.equal(clearedBlackout.state.status,'idle');
-  assert.equal(clearedBlackout.state.startedAt,0);
-  assert.equal(clearedBlackout.state.pausedAt,0);
+  assert.equal(blockedResume.message,'Show is not paused');
   const operatorRevoked=once(operator,'close');const closedRoom=await fetch(`${base}/api/operator/close`,{method:'POST',headers:{Authorization:`Bearer ${roomA.token}`}});assert.equal(closedRoom.status,200);assert.equal((await operatorRevoked)[0],1000);
   assert.equal((await fetch(`${base}/api/rooms/${roomA.room.id}`)).status,404);
   const staleAudience=await connect(base,'audience',roomA.room.id,undefined,{reconnectToken:joined.reconnectToken});if(!staleAudience.__closed)await once(staleAudience,'close');assert.equal(staleAudience.__closeCode,1008);
@@ -364,6 +366,32 @@ test('client cannot forge sync-confirmed reconnect state', async (t) => {
   const crossRoom=await connect(base,'audience',second.room.id,undefined,{reconnectToken:joined.reconnectToken}),crossWelcome=await nextMessage(crossRoom,m=>m.type==='welcome');assert.equal(crossWelcome.audienceIndex,null);assert.equal(crossWelcome.state.audience,0);assert.equal(crossWelcome.state.waiting,1);crossRoom.close();secondOperator.close();operator.close();
 });
 
+test('audience joins without a sync test and the show restarts after Pause and Stop', async (t) => {
+  const port=await freePort(),base=`http://127.0.0.1:${port}`;
+  const child=spawn(process.execPath,['src/server.js'],{env:{...process.env,HOST:'127.0.0.1',PORT:String(port),PUBLIC_BASE_URL:base,NODE_ENV:'test'},stdio:'ignore'});
+  t.after(()=>child.kill());await waitForServer(base,child);
+  const created=await create(base,'Automatic sync'),operator=await connect(base,'operator',created.room.id,created.token);await nextMessage(operator,m=>m.type==='welcome');
+  const audience=await connect(base,'audience',created.room.id),welcome=await nextMessage(audience,m=>m.type==='welcome');assert.equal(welcome.state.waiting,1);
+  audience.send(JSON.stringify({type:'confirm-sync'}));
+  const joined=await nextMessage(audience,m=>m.type==='joined');assert.equal(joined.state.audience,1);assert.equal(joined.state.syncTest.active,false);
+  operator.send(JSON.stringify({type:'command',command:'start',commandId:1}));
+  const started=await nextMessage(audience,m=>m.state?.status==='running');assert.equal(started.state.torchEnabled,true);
+  await new Promise(resolve=>setTimeout(resolve,400));
+  operator.send(JSON.stringify({type:'command',command:'show-plan',commandId:2,plan:{durationMs:6000,anchorMs:1500,cues:[{at:0,effect:'pulse',rate:1.2,screenColor:'#ff315a',accentColor:'#ffd21f',group:null}]}}));
+  const planAck=await nextMessage(operator,m=>m.type==='ack'&&m.command==='show-plan');assert.equal(planAck.type,'ack');
+  operator.send(JSON.stringify({type:'command',command:'pause',commandId:3}));
+  const paused=await nextMessage(audience,m=>m.state?.status==='paused');assert.equal(paused.state.torchEnabled,false);
+  operator.send(JSON.stringify({type:'command',command:'resume',commandId:4}));
+  const resumed=await nextMessage(audience,m=>m.state?.status==='running'&&m.state.sequence>paused.state.sequence);assert.equal(resumed.state.torchEnabled,true);
+  operator.send(JSON.stringify({type:'command',command:'stop',commandId:5}));
+  const stopped=await nextMessage(audience,m=>m.type==='stop');assert.equal(stopped.state.status,'idle');assert.equal(stopped.state.torchEnabled,false);
+  operator.send(JSON.stringify({type:'command',command:'start',commandId:6}));
+  const restarted=await nextMessage(audience,m=>m.state?.status==='running'&&m.state.sequence>stopped.state.sequence);assert.equal(restarted.state.torchEnabled,true);
+  const restartedState=await(await fetch(`${base}/api/operator/state`,{headers:{Authorization:`Bearer ${created.token}`}})).json();
+  assert.equal(restartedState.state.showPlan.anchorMs,0,'Start after Stop rebases the selected score to the beginning');
+  audience.close();operator.close();
+});
+
 test('public room lookups and HTTP operator commands have bounded rates', async (t) => {
   const port=await freePort(),base=`http://127.0.0.1:${port}`;
   const child=spawn(process.execPath,['src/server.js'],{env:{...process.env,HOST:'127.0.0.1',PORT:String(port),PUBLIC_BASE_URL:base,NODE_ENV:'test',ROOM_LOOKUPS_PER_MINUTE:'2',PUBLIC_ROOM_LOOKUPS_PER_MINUTE:'4',OPERATOR_COMMANDS_PER_10_SECONDS:'1'},stdio:'ignore'});
@@ -377,11 +405,11 @@ test('public room lookups and HTTP operator commands have bounded rates', async 
   const command=(commandId,kind='marquee')=>fetch(`${base}/api/operator/command`,{method:'POST',headers:{Authorization:`Bearer ${created.token}`,'content-type':'application/json'},body:JSON.stringify(kind==='marquee'?{command:kind,commandId,text:'hi'}:{command:kind,commandId})});
   assert.equal((await command(1)).status,200);
   const limitedCommand=await command(2);assert.equal(limitedCommand.status,429);assert.ok(Number(limitedCommand.headers.get('retry-after'))>=1);
-  assert.equal((await command(2,'blackout')).status,200);
+  assert.equal((await command(2,'stop')).status,200);
   const operator=await connect(base,'operator',created.room.id,created.token);await nextMessage(operator,m=>m.type==='welcome');
   operator.send(JSON.stringify({type:'command',command:'marquee',text:'too fast',commandId:3}));
   const websocketLimited=await nextMessage(operator,m=>m.type==='error'&&m.commandId===3);assert.match(websocketLimited.message,/rate limit/);
-  operator.send(JSON.stringify({type:'command',command:'blackout',commandId:3}));assert.equal((await nextMessage(operator,m=>m.type==='ack'&&m.command==='blackout')).command,'blackout');operator.close();
+  operator.send(JSON.stringify({type:'command',command:'stop',commandId:3}));assert.equal((await nextMessage(operator,m=>m.type==='ack'&&m.command==='stop')).command,'stop');operator.close();
 });
 
 test('successful public room lookups share a bounded budget across routes', async (t) => {

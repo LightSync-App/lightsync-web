@@ -21,7 +21,7 @@ process.on('unhandledRejection', onUnhandled);
 const port = await freePort(), base = `http://127.0.0.1:${port}`, authToken = randomBytes(32).toString('base64url');
 const child = spawn(process.execPath, ['src/server.js'], { env: { ...process.env, HOST: '127.0.0.1', PORT: String(port), PUBLIC_BASE_URL: base, NODE_ENV: 'test', LIGHTSYNC_TEST_AUTH_TOKEN: authToken, MAX_AUDIENCE_PER_ROOM: '1000', LOG_LEVEL: 'error' }, stdio: 'ignore' });
 const rooms = [], clients = [];
-const samples = { memoryMiB: [], cpuPercentOneCore: [], eventLoopMaxMs: [], clockRttMs: [], clockOffsetMs: [], cueErrorMs: [], reconnectSnapshotMs: [], acceptedStates: 0, rejectedStates: 0, evaluatorTicks: 0, plansObserved: 0, runningEvaluations: 0, cueTransitions: 0, reconnects: 0, blackoutCycles: 0, syncProbes: 0, failedProbes: 0 };
+const samples = { memoryMiB: [], cpuPercentOneCore: [], eventLoopMaxMs: [], clockRttMs: [], clockOffsetMs: [], cueErrorMs: [], reconnectSnapshotMs: [], acceptedStates: 0, rejectedStates: 0, evaluatorTicks: 0, plansObserved: 0, runningEvaluations: 0, cueTransitions: 0, reconnects: 0, stopCycles: 0, syncProbes: 0, failedProbes: 0 };
 let startedWall = 0, baselineProcess = null, previousHealth = null, lastMetricsAt = 0, monitorTimer = 0, evaluatorTimer = 0, clockTimer = 0, cueTimers = [];
 
 function waitMessage(ws, predicate, timeoutMs = 5000) {
@@ -103,13 +103,13 @@ async function reconnectRecord(record) {
   record.connected = true; record.offset = welcome.serverNow - performance.now(); samples.reconnectSnapshotMs.push(performance.now() - opened); samples.reconnects++;
   return welcome;
 }
-async function safeBlackoutCycle(room) {
-  await command(room, 'blackout');
+async function safeStopCycle(room) {
+  await command(room, 'stop');
   for (const record of room.clients) {
     const ws = record.ws;
     if (ws?.readyState < WebSocket.CLOSING) await new Promise(resolve => { ws.once('close', resolve); ws.terminate(); });
   }
-  await command(room, 'clear-blackout'); await command(room, 'sync-start');
+  await command(room, 'sync-start');
   const current = await (await fetch(`${base}/api/operator/state`, { headers: { authorization: `Bearer ${room.token}` } })).json();
   const welcomes = [];
   for (const record of room.clients) {
@@ -119,8 +119,8 @@ async function safeBlackoutCycle(room) {
   const joins = room.clients.map(record => waitMessage(record.ws, message => message.type === 'joined', 10_000));
   for (const record of room.clients) record.ws.send(JSON.stringify({ type: 'confirm-sync', testId: current.state.syncTest.testId }));
   const results = await Promise.all(joins); room.clients.forEach((record, index) => { record.token = results[index].reconnectToken; });
-  await command(room, 'show-plan', { plan: createPlan(samples.blackoutCycles + room.index) });
-  await command(room, 'torch', { enabled: true }); await command(room, 'start'); samples.blackoutCycles++;
+  await command(room, 'show-plan', { plan: createPlan(samples.stopCycles + room.index) });
+  await command(room, 'torch', { enabled: true }); await command(room, 'start'); samples.stopCycles++;
 }
 function sendProbe(record) {
   const ws = record.ws;
@@ -166,7 +166,7 @@ try {
         process.stdout.write(JSON.stringify({ enduranceMinute: minute, targetMinutes: durationMs / 60_000, rssMiB: mib(health.rssBytes), cpuPercentOneCore: samples.cpuPercentOneCore.at(-1), eventLoopMaxMs: Number(health.eventLoopDelayMaxMs.toFixed(2)), clientsConnected: clients.filter(record => record.connected).length, acceptedStates: samples.acceptedStates, rejectedStates: samples.rejectedStates, clockSamples: samples.clockRttMs.length, cueTransitions: samples.cueTransitions, unexpectedRejections }) + '\n');
       }
       if (minute > 0 && minute % 10 === 0 && elapsed - (rooms[0].lastSafeCycleAt || 0) >= 9.5 * 60_000) {
-        rooms[0].lastSafeCycleAt = elapsed; await safeBlackoutCycle(rooms[0]); await safeBlackoutCycle(rooms[1]);
+        rooms[0].lastSafeCycleAt = elapsed; await safeStopCycle(rooms[0]); await safeStopCycle(rooms[1]);
       }
       if (minute > 0 && minute % 5 === 0 && elapsed - (rooms[0].lastReconnectAt || 0) >= 4.8 * 60_000) {
         rooms[0].lastReconnectAt = elapsed; await reconnectRecord(rooms[0].clients[0]); await reconnectRecord(rooms[1].clients[0]);
@@ -180,9 +180,9 @@ try {
   await delay(durationMs);
   clearInterval(monitorTimer); monitorTimer = 0;
   const actualMs = performance.now() - startedMono;
-  for (const room of rooms) { await command(room, 'blackout'); }
+  for (const room of rooms) { await command(room, 'stop'); }
   const endHealth = (await (await fetch(`${base}/health`)).json()).process;
-  const result = { status: actualMs >= 30 * 60_000 ? 'EXECUTED — PASS duration requirement met' : 'PARTIALLY EXECUTED', actualMinutes: Number((actualMs / 60_000).toFixed(2)), rooms: rooms.length, audienceClients: clients.length, connectedAtEnd: clients.filter(record => record.connected).length, samples: { rssMiB: { count: samples.memoryMiB.length, min: Math.min(...samples.memoryMiB), p50: percentile(samples.memoryMiB, .5), p95: percentile(samples.memoryMiB, .95), max: Math.max(...samples.memoryMiB) }, cpuPercentOneCore: { count: samples.cpuPercentOneCore.length, p50: percentile(samples.cpuPercentOneCore, .5), p95: percentile(samples.cpuPercentOneCore, .95), max: Math.max(...samples.cpuPercentOneCore) }, eventLoopMaxMs: { count: samples.eventLoopMaxMs.length, max: Math.max(...samples.eventLoopMaxMs) }, clockRttMs: { count: samples.clockRttMs.length, p50: percentile(samples.clockRttMs, .5), p95: percentile(samples.clockRttMs, .95), p99: percentile(samples.clockRttMs, .99), max: Number(Math.max(...samples.clockRttMs).toFixed(2)) }, clockOffsetMs: { count: samples.clockOffsetMs.length, p50: percentile(samples.clockOffsetMs, .5), p95: percentile(samples.clockOffsetMs, .95), p99: percentile(samples.clockOffsetMs, .99), maxAbs: Number(Math.max(...samples.clockOffsetMs.map(Math.abs)).toFixed(2)) }, cueErrorMs: { count: samples.cueErrorMs.length, p50: percentile(samples.cueErrorMs, .5), p95: percentile(samples.cueErrorMs, .95), p99: percentile(samples.cueErrorMs, .99), maxAbs: samples.cueErrorMs.length ? Number(Math.max(...samples.cueErrorMs.map(Math.abs)).toFixed(2)) : null } }, evaluatorTicks: samples.evaluatorTicks, plansObserved: samples.plansObserved, runningEvaluations: samples.runningEvaluations, syncProbes: samples.syncProbes, failedProbes: samples.failedProbes, cueTransitions: samples.cueTransitions, reconnects: samples.reconnects, blackoutCycles: samples.blackoutCycles, acceptedStates: samples.acceptedStates, rejectedStates: samples.rejectedStates, unexpectedRejections, processStartRssMiB: mib(baselineProcess.rssBytes), finalRssMiB: mib(endHealth.rssBytes), finalRooms: (await (await fetch(`${base}/health`)).json()).rooms, methodology: 'Local loopback only; two disposable rooms, 12 synthetic audience clients (6 per room), two authenticated controller sockets with 10-second heartbeats, shared serialized state gate, actual showStateAt evaluator at 100ms cadence, 10-second clock probes, active 24-cue/10-minute plans, one audience reconnect per room every 5 minutes, and blackouts followed by fresh sync admission every 10 minutes. No slow-reader injection, mobile hardware, TLS/proxy, or CPU/RAM quota simulation.' };
+  const result = { status: actualMs >= 30 * 60_000 ? 'EXECUTED — PASS duration requirement met' : 'PARTIALLY EXECUTED', actualMinutes: Number((actualMs / 60_000).toFixed(2)), rooms: rooms.length, audienceClients: clients.length, connectedAtEnd: clients.filter(record => record.connected).length, samples: { rssMiB: { count: samples.memoryMiB.length, min: Math.min(...samples.memoryMiB), p50: percentile(samples.memoryMiB, .5), p95: percentile(samples.memoryMiB, .95), max: Math.max(...samples.memoryMiB) }, cpuPercentOneCore: { count: samples.cpuPercentOneCore.length, p50: percentile(samples.cpuPercentOneCore, .5), p95: percentile(samples.cpuPercentOneCore, .95), max: Math.max(...samples.cpuPercentOneCore) }, eventLoopMaxMs: { count: samples.eventLoopMaxMs.length, max: Math.max(...samples.eventLoopMaxMs) }, clockRttMs: { count: samples.clockRttMs.length, p50: percentile(samples.clockRttMs, .5), p95: percentile(samples.clockRttMs, .95), p99: percentile(samples.clockRttMs, .99), max: Number(Math.max(...samples.clockRttMs).toFixed(2)) }, clockOffsetMs: { count: samples.clockOffsetMs.length, p50: percentile(samples.clockOffsetMs, .5), p95: percentile(samples.clockOffsetMs, .95), p99: percentile(samples.clockOffsetMs, .99), maxAbs: Number(Math.max(...samples.clockOffsetMs.map(Math.abs)).toFixed(2)) }, cueErrorMs: { count: samples.cueErrorMs.length, p50: percentile(samples.cueErrorMs, .5), p95: percentile(samples.cueErrorMs, .95), p99: percentile(samples.cueErrorMs, .99), maxAbs: samples.cueErrorMs.length ? Number(Math.max(...samples.cueErrorMs.map(Math.abs)).toFixed(2)) : null } }, evaluatorTicks: samples.evaluatorTicks, plansObserved: samples.plansObserved, runningEvaluations: samples.runningEvaluations, syncProbes: samples.syncProbes, failedProbes: samples.failedProbes, cueTransitions: samples.cueTransitions, reconnects: samples.reconnects, stopCycles: samples.stopCycles, acceptedStates: samples.acceptedStates, rejectedStates: samples.rejectedStates, unexpectedRejections, processStartRssMiB: mib(baselineProcess.rssBytes), finalRssMiB: mib(endHealth.rssBytes), finalRooms: (await (await fetch(`${base}/health`)).json()).rooms, methodology: 'Local loopback only; two disposable rooms, 12 synthetic audience clients (6 per room), two authenticated controller sockets with 10-second heartbeats, shared serialized state gate, actual showStateAt evaluator at 100ms cadence, 10-second clock probes, active 24-cue/10-minute plans, one audience reconnect per room every 5 minutes, and Stop commands followed by fresh sync admission every 10 minutes. No slow-reader injection, mobile hardware, TLS/proxy, or CPU/RAM quota simulation.' };
   console.log(JSON.stringify(result));
 } finally {
   clearInterval(monitorTimer); clearInterval(evaluatorTimer); clearInterval(clockTimer); cueTimers.forEach(clearTimeout);

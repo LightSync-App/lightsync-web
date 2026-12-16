@@ -6,10 +6,10 @@
 | Join URL and QR generation | Implemented | Existing integration checks URL and PNG data URL |
 | Saved show room-code reuse | Implemented | Saved codes remain reserved after close/expiry; reopening restores the same code in a fresh idle room. PostgreSQL is required to retain saved codes across server restarts. |
 | Home screen host/join paths and six-digit code | Implemented | Room code is also used in QR and join URL |
-| Controller-started sync test | Implemented | Repeating beep/pulse; waiting guests adjust offset and confirm before joining |
+| Automatic audience admission and clock alignment | Implemented | Guests join after selecting output and receiving valid clock samples; correction continues in the background |
 | Audience consent and output selection | Implemented | Guests choose screen or torch in Settings; unavailable/denied torch can fall back to screen |
 | Participant Settings tab | Implemented | Screen/Torch selection stays in settings |
-| WebSocket room presence and synchronized clock | Implemented | Integration source covers challenge, confirmation, presence, and clock samples |
+| WebSocket room presence and synchronized clock | Implemented | Integration source covers automatic admission, reconnect, presence, and clock samples |
 | 17 synchronized light patterns | Implemented | Includes steady solid light and rapid crowd sparkles; screen colors are controller-configurable |
 | Controller screen override | Implemented | A room-wide switch forces screen output and the primary/accent palette on every guest device |
 | Simulated crowd preview | Implemented | 96 locally simulated audience lights use the shared effect sampler and safety governor; preview is visual only |
@@ -20,7 +20,7 @@
 | Anonymous audience sections | Implemented | Configure 2–6 sections before guests join; guests choose during sync and cues may target a section |
 | Enhanced accessibility protection | Implemented | Defaults on; 1.5 flash/s cap; disabling requires controller acknowledgment |
 | Fixed device-light governor | Implemented | Rolling second cap of 3 on-edges and 333 ms minimum gap; not configurable |
-| Audience local off and emergency blackout | Implemented | Local output shutdown, room blackout bypasses ordinary command throttle |
+| Audience local off and room-wide Stop | Implemented | Stop immediately disables audience output, resets the run, preserves the room output setting for Start, and bypasses ordinary command throttling |
 | Torch transition reconciliation | Implemented | Serialized on/off constraints apply the latest desired output; stale permission prompts are discarded and their returned tracks stopped. Unit regression coverage added; physical torch still needs phone testing. |
 | Immersive control auto-hide | Implemented | Show-state DOM updates refresh the immersion gate without resetting the five-second control hide timer; regression test covers pseudo-immersive state changes. |
 | Audience message | Implemented | Bounded plain text; message does not affect the torch |
@@ -34,7 +34,7 @@
 | Controller show lease | Implemented | A 30-second heartbeat lease pauses running output after controller loss |
 | Browser security headers | Implemented | CSP, framing, MIME, referrer, resource and permissions policies; production HSTS; only explicitly versioned static assets receive one-year immutable browser caching, so bump their `?v=` token when content changes |
 | WebSocket resource bounds | Implemented | 5,000 connections, 200 messages per 10 seconds per socket, 1 MiB queued-output cap, ping/pong cleanup |
-| Capacity harness | Implemented | `npm run load`; localhost WebSocket burst, cue fan-out, and blackout fan-out |
+| Capacity harness | Implemented | `npm run load`; localhost WebSocket burst, cue fan-out, and Stop fan-out |
 | Audience video capture or retention | Not implemented | No recording, upload, media storage, or review feature |
 | Room close and expiration | Implemented | Live room credentials end on close or 12-hour expiration; a saved show’s code can be reactivated by its owner |
 | Uploaded audio, server-side audio processing, durable live-room persistence, OSC/MIDI | Not implemented | Audio selection/playback and saved scores are browser-local; live room state remains ephemeral |
@@ -43,11 +43,15 @@
 
 ## Capacity harness
 
-Run `npm run load` for the 50, 100, 250, and 500 client scenarios. Use `$env:LOAD_CLIENTS='1000'; npm run load; Remove-Item Env:\LOAD_CLIENTS` in PowerShell for the stretch scenario. The harness now covers concurrent WebSocket joins, clock replies, a room state cue, sync admission, show start, an active heartbeat-effect state, and emergency blackout fan-out. It measures connection burst, timing/fan-out percentiles, server RSS and CPU time, and event-loop delay. It uses loopback only and does not include TLS, reverse proxy, venue Wi-Fi, packet loss, phone browsers, physical lights, sustained show traffic, or media uploads. These measurements are local process results, not a production capacity guarantee.
+Run `npm run load` for the 50, 100, 250, and 500 client scenarios. Use `$env:LOAD_CLIENTS='1000'; npm run load; Remove-Item Env:\LOAD_CLIENTS` in PowerShell for the stretch scenario. The harness covers concurrent WebSocket joins, clock replies, a room state cue, sync admission, show start, an active heartbeat-effect state, and emergency Stop fan-out. It measures connection burst, timing/fan-out percentiles, server RSS and CPU time, and event-loop delay. It uses loopback only and does not include TLS, reverse proxy, venue Wi-Fi, packet loss, phone browsers, physical lights, sustained show traffic, or media uploads. These measurements are local process results, not a production capacity guarantee.
+
+The redundant Blackout command has been removed. Stop is the single room-wide output shutdown and resets the show; Start begins a fresh run without requiring another sync test. The blackout fan-out values below are historical measurements from the previous command and are not measurements of current Stop behavior.
+
+A current-code 1,000-client localhost run connected all clients, delivered 5,000/5,000 live-audio updates, measured Stop fan-out p95 at 31.94 ms, and ended with zero pending live-audio recipients and zero buffered bytes. See [the live audio experiment notes](LIVE_AUDIO_EXPERIMENT.md) for the full results and limitations.
 
 Measured 2026-12-11 in one run on the current development machine after release-hardening changes:
 
-| Clients | Connected | Join burst | Clock p95 | Cue p95 | Confirmed | Effect state p95 | Blackout p95 | RSS | CPU, one-core equivalent | Max event-loop delay |
+| Clients | Connected | Join burst | Clock p95 | Cue p95 | Confirmed | Effect state p95 | Historical blackout p95 | RSS | CPU, one-core equivalent | Max event-loop delay |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | 50 | 50/50 | 19.23 ms | 2.73 ms | 2.26 ms | 50 | 1.63 ms | 1.20 ms | 74.29 MiB | 21.96% | 21.02 ms |
 | 100 | 100/100 | 32.74 ms | 4.49 ms | 2.81 ms | 100 | 1.95 ms | 1.61 ms | 79.93 MiB | 21.23% | 29.07 ms |
