@@ -1,4 +1,6 @@
 /** Accept authoritative audience snapshots only when their lifecycle version advances. */
+const ROOM_STATUSES = new Set(['idle', 'running', 'paused']);
+
 export function createAudienceStateGate(expectedRoomId, expectedInstance, minimumVersion = null) {
   let accepted = null;
   const validMinimum = minimumVersion === null || (minimumVersion && Number.isSafeInteger(minimumVersion.epoch) && minimumVersion.epoch >= 0
@@ -7,6 +9,7 @@ export function createAudienceStateGate(expectedRoomId, expectedInstance, minimu
   function inspect(next) {
     if (!validMinimum || !next || typeof next !== 'object' || Array.isArray(next)
       || typeof next.id !== 'string' || next.id !== expectedRoomId
+      || !ROOM_STATUSES.has(next.status)
       || typeof next.instance !== 'string' || next.instance.length < 1
       || typeof expectedInstance !== 'string' || next.instance !== expectedInstance
       || !Number.isSafeInteger(next.epoch) || next.epoch < 0

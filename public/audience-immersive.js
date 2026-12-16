@@ -33,7 +33,7 @@ function notifyImmersion({ reveal = true } = {}) {
   window.crowdImmersionActive = isFullscreen();
   document.body.classList.toggle('immersive-active', window.crowdImmersionActive);
   const showState = document.querySelector('#show-state')?.textContent?.trim().toLowerCase() || '';
-  const joined = showState.startsWith('synced') || showState === 'show is live' || showState === 'show paused' || showState === 'blackout active';
+  const joined = showState.startsWith('synced') || showState === 'show is live' || showState === 'show paused';
   fullscreenToggle?.classList.toggle('hidden', !joined);
   if (fullscreenToggle) { const active = !!document.fullscreenElement || document.body.classList.contains('immersive-pseudo'); fullscreenToggle.textContent = active ? 'Exit full screen' : 'Full screen'; fullscreenToggle.setAttribute('aria-label', active ? 'Exit full screen' : 'Enter full screen'); }
   if (window.crowdImmersionActive) {

@@ -7,7 +7,7 @@ const CONNECTION_STATES = new Set([
   'unavailable',
   'misconfigured',
 ]);
-const ROOM_STATUSES = new Set(['idle', 'running', 'paused', 'blackout']);
+const ROOM_STATUSES = new Set(['idle', 'running', 'paused']);
 
 function rounded(value) {
   return Math.round(value * 100) / 100;

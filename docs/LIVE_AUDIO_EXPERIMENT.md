@@ -15,11 +15,11 @@ An `AudioWorklet` analyzes bounded 200 ms windows locally for beat/onset and bas
 
 The room message is operator-authenticated and separate from operator command IDs/control queues. It is schema- and range-validated, capped at five updates per rolling second, and sent only when its compact values change. The controller coalesces to the newest value under backpressure; the server keeps only one newest pending update per audience client and drops stale data. Audience devices reconstruct beat timing locally. Guests keep their own screen/torch selection and local off control.
 
-If permission is denied, the selected source provides no audio, a track ends or is muted, analysis is suspended, or the controller connection is lost, the operator is alerted, reactions stop, and audience screens return to their base color while the show continues. Pause, stop, blackout, opt-out, or room end also clears reactions; blackout remains the authoritative immediate output shutdown.
+If permission is denied, the selected source provides no audio, a track ends or is muted, analysis is suspended, or the controller connection is lost, the operator is alerted, reactions stop, and audience screens return to their base color while the show continues. Pause, Stop, opt-out, or room end also clears reactions. Stop immediately disables room-wide output and resets the show.
 
 ## Measured local load
 
-The latest localhost load run connected 1,000 simulated audience WebSockets and delivered five 220 ms-spaced live updates to all 1,000 recipients (5,000/5,000 deliveries). Measured end-to-end live-update p50 was 7.63 ms and p95 was 14.29 ms. After blackout, there were zero queued live-update recipients and zero buffered bytes. Blackout fan-out p95 was 30.17 ms; maximum observed server event-loop delay during the complete load run was 33.03 ms.
+The latest localhost run connected 1,000 simulated audience WebSockets and delivered five 220 ms-spaced live updates to all 1,000 recipients (5,000/5,000 deliveries). Measured end-to-end live-update p50 was 8.02 ms and p95 was 17.29 ms. After Stop, there were zero queued live-update recipients and zero buffered bytes. Stop fan-out p95 was 31.94 ms; maximum observed server event-loop delay during the complete load run was 69.73 ms.
 
 These are localhost process-level measurements, not controlled-LAN, mobile-browser, display-audio, USB-interface, or physical-device results. Browser UI/event-loop responsiveness and audio-to-light latency on real devices have not been measured. The 200 ms controlled-LAN p95 remains a test target, not a user-facing guarantee; this beta is not a readiness or venue-capacity certification.
 

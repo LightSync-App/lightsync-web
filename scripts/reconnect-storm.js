@@ -66,13 +66,13 @@ async function run(count) {
     const reconnectMs = performance.now() - recoveryStart;
     const recoveredState = await (await fetch(`${base}/api/operator/state`, { headers: { authorization: `Bearer ${token}` } })).json();
     if (recoveries.length !== count || recoveries.some(result => !result.active || !result.confirmed)) throw new Error(`recovered only ${recoveries.filter(result => result.active && result.confirmed).length}/${count} with active confirmed state`);
-    const blackoutWait = stable.next(message => message.type === 'blackout', 5000);
-    await command('blackout'); await blackoutWait;
+    const stopWait = stable.next(message => message.type === 'stop', 5000);
+    await command('stop'); await stopWait;
     for (const ws of sockets.slice(1)) await new Promise(resolve => { if (ws.readyState >= WebSocket.CLOSING) return resolve(); ws.once('close', resolve); ws.close(); });
     const safeSocket = client(base, room.id, tokens[0]); sockets.push(safeSocket); await once(safeSocket, 'open');
     const safeWelcome = await safeSocket.next(message => message.type === 'welcome');
     const health = (await (await fetch(`${base}/health`)).json()).process;
-    console.log(JSON.stringify({ clients: count, initialAdmitted: tokens.length, recovered: recoveries.length, reconnectMs: Number(reconnectMs.toFixed(1)), snapshotMs: { p50: percentile(recoveries.map(value => value.snapshotMs), .5), p95: percentile(recoveries.map(value => value.snapshotMs), .95), p99: percentile(recoveries.map(value => value.snapshotMs), .99), max: Number(Math.max(...recoveries.map(value => value.snapshotMs)).toFixed(2)) }, recoveredWithActiveState: recoveries.filter(value => value.active).length, confirmedReconnects: recoveries.filter(value => value.confirmed).length, finalAudienceCount: recoveredState.state.audience, blackoutReconnect: { status: safeWelcome.state.status, confirmed: typeof safeWelcome.audienceIndex === 'number' }, process: { beforeRssMiB: mib(memoryBefore.rssBytes), afterRssMiB: mib(health.rssBytes), eventLoopMaxMs: Number(health.eventLoopDelayMaxMs.toFixed(2)) } }));
+    console.log(JSON.stringify({ clients: count, initialAdmitted: tokens.length, recovered: recoveries.length, reconnectMs: Number(reconnectMs.toFixed(1)), snapshotMs: { p50: percentile(recoveries.map(value => value.snapshotMs), .5), p95: percentile(recoveries.map(value => value.snapshotMs), .95), p99: percentile(recoveries.map(value => value.snapshotMs), .99), max: Number(Math.max(...recoveries.map(value => value.snapshotMs)).toFixed(2)) }, recoveredWithActiveState: recoveries.filter(value => value.active).length, confirmedReconnects: recoveries.filter(value => value.confirmed).length, finalAudienceCount: recoveredState.state.audience, stoppedReconnect: { status: safeWelcome.state.status, confirmed: typeof safeWelcome.audienceIndex === 'number' }, process: { beforeRssMiB: mib(memoryBefore.rssBytes), afterRssMiB: mib(health.rssBytes), eventLoopMaxMs: Number(health.eventLoopDelayMaxMs.toFixed(2)) } }));
     safeSocket.close(); stable.close();
   } finally {
     for (const ws of sockets) if (ws.readyState < WebSocket.CLOSING) ws.terminate();

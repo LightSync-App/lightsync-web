@@ -130,10 +130,10 @@ async function run(count) {
     }
     const liveAudioDeadline = Date.now() + 15000;
     while (Date.now() < liveAudioDeadline && liveAudioLatencies.some((batch) => batch.some((value) => value === null))) await delay(20);
-    const blackoutWaits = successfulClients.map((ws) => ws.waitFor((m) => m.type === 'blackout', 15000).then(() => performance.now() - blackoutStart, () => null));
-    const blackoutStart = performance.now();
-    operator.send(JSON.stringify({ type: 'command', command: 'blackout', commandId: 6 }));
-    const blackout = await Promise.all(blackoutWaits);
+    const stopWaits = successfulClients.map((ws) => ws.waitFor((m) => m.type === 'stop', 15000).then(() => performance.now() - stopStart, () => null));
+    const stopStart = performance.now();
+    operator.send(JSON.stringify({ type: 'command', command: 'stop', commandId: 6 }));
+    const stopped = await Promise.all(stopWaits);
     const health = await (await fetch(`${base}/health`)).json();
     const serverWallMs = performance.now() - serverStarted;
     const cpuUserMicros = health.process.cpuUserMicros - baselineHealth.process.cpuUserMicros;
@@ -146,10 +146,10 @@ async function run(count) {
       cueFanout: { delivered: cueLatency.length, p50Ms: percentile(cueLatency, .5), p95Ms: percentile(cueLatency, .95), p99Ms: percentile(cueLatency, .99) },
       audienceJoin: { confirmed: joinedCount, durationMs: audienceJoinMs },
       activeEffectFanout: { delivered: effectLatency.length, p50Ms: percentile(effectLatency, .5), p95Ms: percentile(effectLatency, .95), p99Ms: percentile(effectLatency, .99) },
-      liveAudioFanout: { updates: liveAudioUpdates, delivered: liveAudioLatencies.flat().filter((value) => value !== null).length, expected: liveAudioUpdates * success, missing: liveAudioLatencies.flat().filter((value) => value === null).length, p50Ms: percentile(liveAudioLatencies.flat().filter((value) => value !== null), .5), p95Ms: percentile(liveAudioLatencies.flat().filter((value) => value !== null), .95), targetP95Ms: 200, pendingRecipientsAfterBlackout: health.liveAudio.pendingAudienceRecipients, maxBufferedBytesAfterBlackout: health.liveAudio.maxBufferedBytes },
-      blackoutFanout: { delivered: blackout.filter((v) => v !== null).length, p95Ms: percentile(blackout.filter((v) => v !== null), .95) },
+      liveAudioFanout: { updates: liveAudioUpdates, delivered: liveAudioLatencies.flat().filter((value) => value !== null).length, expected: liveAudioUpdates * success, missing: liveAudioLatencies.flat().filter((value) => value === null).length, p50Ms: percentile(liveAudioLatencies.flat().filter((value) => value !== null), .5), p95Ms: percentile(liveAudioLatencies.flat().filter((value) => value !== null), .95), targetP95Ms: 200, pendingRecipientsAfterStop: health.liveAudio.pendingAudienceRecipients, maxBufferedBytesAfterStop: health.liveAudio.maxBufferedBytes },
+      stopFanout: { delivered: stopped.filter((v) => v !== null).length, p95Ms: percentile(stopped.filter((v) => v !== null), .95) },
       server: { rssMiB: Number((health.process.rssBytes / 1024 / 1024).toFixed(2)), cpuUserMs: Number((cpuUserMicros / 1000).toFixed(2)), cpuSystemMs: Number((cpuSystemMicros / 1000).toFixed(2)), cpuPercentOneCore: Number((((cpuUserMicros + cpuSystemMicros) / (serverWallMs * 1000)) * 100).toFixed(2)), eventLoopDelayMeanMs: Number(health.process.eventLoopDelayMeanMs.toFixed(2)), eventLoopDelayMaxMs: Number(health.process.eventLoopDelayMaxMs.toFixed(2)) },
-      methodology: 'localhost, one room, simultaneous WebSocket join burst, clock sync, sync confirmation, show start, five 220 ms-spaced live-audio updates, and emergency blackout; no TLS, proxy, Wi-Fi, torch hardware, upload, or mobile-browser load.'
+      methodology: 'localhost, one room, simultaneous WebSocket join burst, clock sync, sync confirmation, show start, five 220 ms-spaced live-audio updates, and Stop; no TLS, proxy, Wi-Fi, torch hardware, upload, or mobile-browser load.'
     };
     console.log(JSON.stringify(result));
     const liveAudioP95 = percentile(liveAudioLatencies.flat().filter((value) => value !== null), .95);

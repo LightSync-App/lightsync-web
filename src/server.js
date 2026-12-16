@@ -247,8 +247,8 @@ function roomFromSavedConfig(id, name, ownerSub, savedShowId, config = {}) {
     id, instance: crypto.randomUUID(), name, ownerSub, savedShowId,
     status: 'idle', effect: look.effect, rate: look.rate, enhancedProtection,
     // Guests can participate as soon as the host starts the show. The output
-    // remains dark while idle, and stop/blackout still force it off.
-    torchEnabled: true, screenMode: false,
+    // remains dark while idle, and stop still forces it off.
+    torchEnabled: true, resumeTorchEnabled: null, screenMode: false,
     screenColor: colorsValid ? config.screenColor.toLowerCase() : '#25c3e8',
     accentColor: colorsValid ? config.accentColor.toLowerCase() : '#a855f7',
     startedAt: 0, pausedAt: 0, epoch: 0, sequence: 0, lastCommandId: 0, lastAudiencePresenceAt: 0,
@@ -375,7 +375,7 @@ app.addHook('onSend', async (request, reply, payload) => {
   return payload;
 });
 function publish(room, type = 'state') {
-  if (room.status !== 'running' || ['blackout', 'stop', 'ended'].includes(type)) clearLiveAudio(room);
+  if (room.status !== 'running' || ['stop', 'ended'].includes(type)) clearLiveAudio(room);
   room.sequence++;
   const joinedCounts = countAudienceGroups(room), payloads = new Map(), includePlan = ['show-plan', 'protection', 'sections-reset'].includes(type);
   const sendAudienceState = type !== 'presence' || Date.now() - room.lastAudiencePresenceAt >= 5000;
@@ -410,7 +410,7 @@ function authenticate(req, reply) {
   return { claims, room: rooms.get(claims.room) };
 }
 const commandFields = Object.freeze({
-  start: [], resume: [], 'sync-start': [], 'sync-stop': [], pause: [], stop: [], blackout: [], 'clear-blackout': [],
+  start: [], resume: [], 'sync-start': [], 'sync-stop': [], pause: [], stop: [],
   effect: ['effect', 'rate'], rate: ['value'], protection: ['enabled', 'acknowledgedRisk'], torch: ['enabled'], 'screen-mode': ['enabled'],
   'screen-colors': ['screenColor', 'accentColor'], 'show-plan': ['plan'], groups: ['groups'], 'section-effect': ['groupIndex', 'effect', 'rate', 'screenColor', 'accentColor'], 'sections-reset': [], marquee: ['text'],
 });
@@ -434,30 +434,22 @@ function validateCommand(message) {
 function applyCommand(room, message) {
   const cmd = message.command;
   if (cmd === 'start' || cmd === 'resume') {
-    if (room.status === 'blackout' && cmd !== 'resume') return { error: 'Clear blackout before starting' };
-    if (cmd === 'resume' && room.status !== 'paused' && room.status !== 'blackout') return { error: 'Show is not paused or in blackout' };
-    if (cmd === 'resume' && room.status === 'blackout' && room.startedAt <= 0) return { error: 'No show to resume from blackout' };
-    if (cmd !== 'resume' && (room.syncTest.active || !room.syncTest.completed)) return { error: 'Complete the controller sync test before starting the show' };
-    if (cmd !== 'resume' && room.waiting.size) return { error: 'Wait for guests to confirm sync or leave before starting the show' };
+    if (cmd === 'resume' && room.status !== 'paused') return { error: 'Show is not paused' };
+    if (cmd === 'start' && room.status === 'running') return { error: 'Show is already running' };
+    if (typeof room.resumeTorchEnabled === 'boolean') room.torchEnabled = room.resumeTorchEnabled;
+    room.resumeTorchEnabled = null;
+    if (cmd === 'start' && room.showPlan) room.showPlan = { ...room.showPlan, anchorMs: 0 };
     room.status = 'running'; room.startedAt = serverNow() + startLeadMs - (cmd === 'resume' ? room.pausedAt : 0); room.pausedAt = 0; room.epoch++;
   } else if (cmd === 'sync-start') {
-    if (room.status === 'blackout') return { error: 'Clear blackout before starting the sync test' };
     room.syncTest = { active: true, completed: false, testId: room.syncTest.testId + 1, startedAt: serverNow() + startLeadMs };
   } else if (cmd === 'sync-stop') {
     if (!room.syncTest.active) return room.syncTest.completed ? { ok: true } : { error: 'The sync test is not active' };
     room.syncTest = { ...room.syncTest, active: false, completed: true };
   } else if (cmd === 'pause') {
     if (room.status !== 'running') return { error: 'Show is not running' };
-    room.pausedAt = Math.max(0, serverNow() - room.startedAt); room.status = 'paused'; room.epoch++;
+    room.pausedAt = Math.max(0, serverNow() - room.startedAt); room.resumeTorchEnabled = room.torchEnabled; room.torchEnabled = false; room.status = 'paused'; room.epoch++;
   } else if (cmd === 'stop') {
-    room.status = 'idle'; room.startedAt = 0; room.pausedAt = 0; room.torchEnabled = false; room.syncTest = { ...room.syncTest, active: false, completed: false }; room.epoch++;
-  } else if (cmd === 'blackout') {
-    if (room.status === 'running') room.pausedAt = Math.max(0, serverNow() - room.startedAt);
-    else if (room.status !== 'paused') room.pausedAt = 0;
-    room.status = 'blackout'; room.torchEnabled = false; room.syncTest = { ...room.syncTest, active: false, completed: false }; room.epoch++;
-  } else if (cmd === 'clear-blackout') {
-    if (room.status !== 'blackout') return { error: 'Blackout is not active' };
-    room.status = 'idle'; room.startedAt = 0; room.pausedAt = 0; room.epoch++;
+    room.resumeTorchEnabled = room.resumeTorchEnabled ?? room.torchEnabled; room.status = 'idle'; room.startedAt = 0; room.pausedAt = 0; room.torchEnabled = false; room.syncTest = { ...room.syncTest, active: false, completed: false }; room.epoch++;
   } else if (cmd === 'effect') {
     if (!TORCH_EFFECTS[message.effect]) return { error: 'Unsupported torch effect' };
     const normalized = normalizeTorchSettings(message.effect, message.rate ?? room.rate, room.enhancedProtection);
@@ -483,6 +475,7 @@ function applyCommand(room, message) {
     if (room.showPlan) room.showPlan = normalizeShowPlan(room.showPlan, enabled).plan;
   } else if (cmd === 'torch') {
     room.torchEnabled = message.enabled;
+    if (room.status !== 'running') room.resumeTorchEnabled = message.enabled;
   } else if (cmd === 'screen-mode') {
     room.screenMode = message.enabled;
   } else if (cmd === 'screen-colors') {
@@ -507,7 +500,7 @@ function applyCommand(room, message) {
     if (typeof message.text !== 'string') return { error: 'Message must be text' };
     room.marquee = message.text.replace(/[<>]/g, '').trim().slice(0, 90);
   } else return { error: 'Unknown command' };
-  publish(room, ['blackout', 'stop', 'show-plan', 'protection', 'sections-reset'].includes(cmd) ? cmd : 'state');
+  publish(room, ['stop', 'show-plan', 'protection', 'sections-reset'].includes(cmd) ? cmd : 'state');
   return { ok: true };
 }
 
@@ -626,7 +619,7 @@ app.get('/join/:id', async (req, reply) => {
   return reply.type('text/html; charset=utf-8').send(await fs.readFile(path.join(publicDir, 'audience.html')));
 });
 app.get('/assets/:file', async (req, reply) => {
-  const allowed = new Set(['home.js', 'login.js', 'auth-session.js', 'operator.js', 'operator-diagnostics.js', 'operator-connection.js', 'reconnect-policy.js', 'audience.js', 'audience-immersive.js', 'audience-theme.css', 'controller-workspace.js', 'show-planner.js', 'music-playlist.js', 'keyframe-editor.js', 'custom-color-picker.js', 'effects-studio.js', 'lucide.js', 'safety.js', 'torch-actuator.js', 'audience-state-gate.js', 'clock-sync.js', 'live-audio-analysis.js', 'live-audio-capture.js', 'live-audio-worklet.js', 'styles.css', 'offset-wheel.html', 'offset-wheel.css', 'offset-wheel.js', 'preview-qr.svg', 'host-intro-bootstrap.js']);
+  const allowed = new Set(['home.js', 'login.js', 'auth-session.js', 'operator.js', 'operator-diagnostics.js', 'operator-connection.js', 'reconnect-policy.js', 'audience.js', 'audience-immersive.js', 'audience-theme.css', 'controller-workspace.js', 'show-planner.js', 'music-playlist.js', 'keyframe-editor.js', 'custom-color-picker.js', 'effects-studio.js', 'lucide.js', 'safety.js', 'torch-actuator.js', 'audience-state-gate.js', 'clock-sync.js', 'live-audio-analysis.js', 'live-audio-capture.js', 'live-audio-worklet.js', 'section-validation.js', 'styles.css', 'offset-wheel.html', 'offset-wheel.css', 'offset-wheel.js', 'preview-qr.svg', 'host-intro-bootstrap.js']);
   if (!allowed.has(req.params.file)) return reply.code(404).send({ error: 'Not found' });
   const isVersionedAsset = typeof req.query.v === 'string' && /^[A-Za-z0-9._-]{1,80}$/.test(req.query.v);
   reply.header('Cache-Control', isVersionedAsset ? 'public, max-age=31536000, immutable' : 'no-store');
@@ -696,7 +689,7 @@ app.post('/api/operator/command', async (req, reply) => {
   const auth = authenticate(req, reply); if (!auth) return;
   if (!req.body || Object.getPrototypeOf(req.body) !== Object.prototype || !validateCommand({ type: 'command', ...req.body })) return reply.code(400).send({ error: 'Invalid command structure' });
   if (req.body.commandId <= auth.room.lastCommandId) return { ok: true, duplicate: true };
-  if (!['blackout', 'stop'].includes(req.body.command)) {
+  if (req.body.command !== 'stop') {
     const rate = consumeRateLimit(operatorCommandTimestamps, auth.room.instance, operatorCommandsPerWindow, 10_000);
     if (!rate.allowed) { reply.header('Retry-After', String(rate.retryAfter)); return reply.code(429).send({ error: 'Operator command rate limit reached; try again shortly' }); }
   }
@@ -776,7 +769,7 @@ wss.on('connection', (ws) => {
     if (!message || Object.getPrototypeOf(message) !== Object.prototype || typeof message.type !== 'string') return ws.close(1008, 'Invalid message');
     const now = Date.now();
     while (rateWindow.length && now - rateWindow[0] > 10_000) rateWindow.shift();
-    const emergency = message.type === 'command' && ['blackout', 'stop'].includes(message.command);
+    const emergency = message.type === 'command' && message.command === 'stop';
     if (rateWindow.length >= 200 && !(ws.role === 'operator' && emergency)) return ws.close(1008, 'Message rate exceeded');
     if (!(ws.role === 'operator' && emergency)) rateWindow.push(now);
     if (ws.role === 'operator' && (!ws.claims || ws.claims.exp <= now || !rooms.has(ws.room.id) || rooms.get(ws.room.id) !== ws.room)) return ws.close(1008, 'Operator session expired');
@@ -822,7 +815,7 @@ wss.on('connection', (ws) => {
         ws.role = 'audience'; ws.room = room; ws.audienceSeed = crypto.randomInt(1, 0x7fffffff);
         const reconnectClaims = verifyToken(message.reconnectToken);
         const validReconnect = reconnectClaims?.role === 'audience' && reconnectClaims.room === room.id && reconnectClaims.instance === room.instance && typeof reconnectClaims.session === 'string';
-      const confirmed = validReconnect && room.status !== 'blackout' && (room.syncTest.completed || room.status === 'running');
+      const confirmed = validReconnect;
         if (confirmed) { ws.confirmed = true; ws.reconnectToken = message.reconnectToken; ws.audienceIndex = room.audienceIndex++; ws.groupIndex = Number.isSafeInteger(reconnectClaims.groupIndex) ? reconnectClaims.groupIndex : null; room.audience.add(ws); }
         else { ws.confirmed = false; room.waiting.add(ws); }
       }
@@ -869,9 +862,10 @@ wss.on('connection', (ws) => {
     }
     if (Object.keys(message).some((key) => !['type', 'testId', 'command', 'commandId', 'effect', 'rate', 'value', 'enabled', 'acknowledgedRisk', 'screenColor', 'accentColor', 'text', 'plan', 'groups', 'groupIndex'].includes(key))) return ws.close(1008, 'Unexpected message field');
     if (ws.role === 'audience' && message.type === 'confirm-sync') {
-      if (Object.keys(message).some((key) => !['type', 'testId', 'groupIndex'].includes(key)) || !Number.isSafeInteger(message.testId) || (message.groupIndex !== undefined && message.groupIndex !== null && (!Number.isSafeInteger(message.groupIndex) || message.groupIndex < 0 || message.groupIndex >= ws.room.groups.length)) || (ws.room.groups.length === 0 && message.groupIndex !== undefined && message.groupIndex !== null)) return ws.close(1008, 'Invalid sync confirmation');
+      const hasTestId = Object.hasOwn(message, 'testId');
+      if (Object.keys(message).some((key) => !['type', 'testId', 'groupIndex'].includes(key)) || (hasTestId && !Number.isSafeInteger(message.testId)) || (message.groupIndex !== undefined && message.groupIndex !== null && (!Number.isSafeInteger(message.groupIndex) || message.groupIndex < 0 || message.groupIndex >= ws.room.groups.length)) || (ws.room.groups.length === 0 && message.groupIndex !== undefined && message.groupIndex !== null)) return ws.close(1008, 'Invalid sync confirmation');
       if (ws.confirmed) return send(ws, { type: 'joined', reconnectToken: ws.reconnectToken, groupIndex: ws.groupIndex ?? null, state: roomState(ws.room, ws.groupIndex ?? null, null, false, true) });
-      if (!ws.room.syncTest.active || message.testId !== ws.room.syncTest.testId) return send(ws, { type: 'error', message: 'Wait for the controller to start the sync test before confirming' });
+      if (hasTestId && (!ws.room.syncTest.active || message.testId !== ws.room.syncTest.testId)) return send(ws, { type: 'error', message: 'Wait for the controller to start the sync test before confirming' });
       if (ws.room.groups.length && message.groupIndex === undefined) return send(ws, { type: 'error', message: 'Choose an audience section before confirming sync' });
       ws.room.waiting.delete(ws); ws.room.audience.add(ws); ws.confirmed = true; ws.audienceIndex = ws.room.audienceIndex++; ws.groupIndex = message.groupIndex ?? null;
       ws.reconnectToken = issueToken({ role: 'audience', room: ws.room.id, instance: ws.room.instance, session: crypto.randomUUID(), ...(ws.groupIndex === null ? {} : { groupIndex: ws.groupIndex }) }, Math.max(1, ws.room.expiresAt - Date.now()));
@@ -884,12 +878,12 @@ wss.on('connection', (ws) => {
     if (ws.role === 'operator' && message.type === 'command') {
       if (!validateCommand(message)) return send(ws, { type: 'error', message: 'Invalid command structure', command: typeof message.command === 'string' ? message.command.slice(0, 32) : 'unknown', commandId: Number.isSafeInteger(message.commandId) ? message.commandId : null });
       if (message.commandId <= ws.room.lastCommandId) { send(ws, { type: 'ack', command: message.command, commandId: message.commandId, duplicate: true }); return; }
-      if (!['blackout', 'stop'].includes(message.command)) {
+      if (message.command !== 'stop') {
         const rate = consumeRateLimit(operatorCommandTimestamps, ws.room.instance, operatorCommandsPerWindow, 10_000);
         if (!rate.allowed) { send(ws, { type: 'error', command: message.command, commandId: message.commandId, message: 'Operator command rate limit reached; try again shortly' }); return; }
       }
       ws.room.lastCommandId = message.commandId;
-      const emergency = ['blackout', 'stop', 'sync-start', 'sync-stop', 'start', 'resume', 'pause', 'clear-blackout'].includes(message.command);
+      const emergency = ['stop', 'sync-start', 'sync-stop', 'start', 'resume', 'pause'].includes(message.command);
       if (emergency || !ws.lastCommandAt || Date.now() - ws.lastCommandAt > 45) {
         ws.lastCommandAt = Date.now();
         const result = applyCommand(ws.room, message);
@@ -929,12 +923,12 @@ const heartbeatTimer = setInterval(() => {
   }
   for (const room of rooms.values()) {
     if (room.status === 'running' && now - (room.lastOperatorHeartbeat || 0) > showLeaseMs) {
-      room.status = 'paused'; room.pausedAt = Math.max(0, serverNow() - room.startedAt); room.startedAt = 0; room.torchEnabled = false; room.epoch++;
+      room.status = 'paused'; room.pausedAt = Math.max(0, serverNow() - room.startedAt); room.startedAt = 0; room.resumeTorchEnabled = room.torchEnabled; room.torchEnabled = false; room.epoch++;
       publish(room, 'stop');
       continue;
     }
     if (room.status === 'running' && room.showPlan && !room.showPlan.loop && serverNow() - room.startedAt - (room.showPlan.anchorMs || 0) >= room.showPlan.durationMs) {
-      room.status = 'idle'; room.startedAt = 0; room.pausedAt = 0; room.torchEnabled = false; room.epoch++;
+      room.status = 'idle'; room.startedAt = 0; room.pausedAt = 0; room.resumeTorchEnabled = room.torchEnabled; room.torchEnabled = false; room.epoch++;
       publish(room, 'stop');
     }
   }

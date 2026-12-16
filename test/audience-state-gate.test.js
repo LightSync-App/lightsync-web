@@ -14,6 +14,14 @@ test('equal-version identical duplicate is safely ignored and conflicting state 
   assert.equal(gate.current.status, 'running');
 });
 
+test('rejects retired or unknown room statuses even when their version advances', () => {
+  const gate = createAudienceStateGate('123456', 'room-instance-a');
+  assert.equal(gate.accept(state()), true);
+  assert.equal(gate.accept(state({ status: 'blackout', sequence: 2, torchEnabled: false })), false);
+  assert.equal(gate.accept(state({ status: 'unknown', sequence: 3 })), false);
+  assert.equal(gate.current.sequence, 1);
+});
+
 test('rejects older sequence and older epoch but accepts legitimate later show epoch', () => {
   const gate = createAudienceStateGate('123456', 'room-instance-a');
   assert.equal(gate.accept(state({ sequence: 12 })), true);
