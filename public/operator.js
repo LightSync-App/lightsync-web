@@ -46,7 +46,7 @@ const EFFECTS=[
 const RETIRED_EFFECT_LABELS = { wave: 'Stadium wave', ripple: 'Ripple', comet: 'Comet', chase: 'Chase' };
 const setup=$('#setup'),consoleView=$('#console'),toastNode=$('#toast'),SAVED_SHOWS_KEY='crowdsync.saved-light-scores.v1';
 let syncStartPending=false;let session=null,socket=null,reconnectTimer=null,heartbeatTimer=null,handshakeTimer=null,connectionStableTimer=null,currentState=null,roomClosed=false,controllerAuthenticated=false,reconnectAttempts=0,toastTimer=null,rateTimer=null,warningPreviousFocus=null,signOutPreviousFocus=null,audioContext=null,audioLoadGeneration=0,audioStartGeneration=0,syncFrame=0,lastBeepBeat=-1,serverOffset=0,bestRtt=Infinity,clockSamples=[],clockSampleTimer=null,lastStateSequence=-1,commandId=0,colorTimer=0,planColorTimer=0,localPlan=null,pendingPlanSignature=null,renderedGroupSignature=null,trackBuffer=null,trackAnalysis=null,trackBaseAnalysis=null,trackFileName='',currentTrackId='',trackReadyForPlan=false,trackSource=null,audioScheduledEpoch=null,trackSourceMode='',previewPaused=false,previewFrame=0,previewLastFrame=0,previewStartedAt=performance.now(),previewAudioStartTime=0,previewAudioOffsetMs=0,previewMode='screen',timelineScrubMode=false,previewGovernors=[],savedShows=[],accountShows=[],playlistTracks=[],analysisRefreshTimer=null,ambientSignature='',ambientTimer=null;
-let showTimecodeFrame=0,showTimecodeMode='idle',showTimecodeBaseMs=0,showTimecodeBaseAt=performance.now();
+let showTimecodeTimer=0,showTimecodeMode='idle',showTimecodeBaseMs=0,showTimecodeBaseAt=performance.now();
 let authClient=null,legacyMigrationRequired=false;
 const diagnosticsRecorder=createOperatorDiagnosticsRecorder();
 let diagnosticsSampleTimer=null,operatorConnectionState='disconnected';
@@ -104,7 +104,7 @@ async function refreshAccount(){
   }
 }
 function clearOperatorSession(){try{sessionStorage.removeItem('crowdsync.operator');sessionStorage.removeItem('crowdsync.operator.step')}catch{}session=null}
-function returnToHostSetup(message){stopLiveAudio({broadcast:false,status:'Show closed. Live audio stopped.'});if(roomClosed)finishDiagnosticsRecording();clearOperatorSession();roomClosed=false;setup.classList.remove('hidden');consoleView.classList.add('hidden');$('#desk-steps').classList.add('hidden');$('#show-timecode').classList.add('hidden');$('#end-show').classList.add('hidden');$('#connection').classList.add('hidden');showTimecodeMode='idle';showTimecodeBaseMs=0;if(message)toast(message)}
+function returnToHostSetup(message){stopShowTimecodeTicker();stopLiveAudio({broadcast:false,status:'Show closed. Live audio stopped.'});if(roomClosed)finishDiagnosticsRecording();clearOperatorSession();roomClosed=false;setup.classList.remove('hidden');consoleView.classList.add('hidden');$('#desk-steps').classList.add('hidden');$('#show-timecode').classList.add('hidden');$('#end-show').classList.add('hidden');$('#connection').classList.add('hidden');showTimecodeMode='idle';showTimecodeBaseMs=0;if(message)toast(message)}
 async function restoreOperatorSession(){let candidate;try{const stored=sessionStorage.getItem('crowdsync.operator');if(!stored)return;candidate=JSON.parse(stored);if(!/^\d{6}$/.test(candidate?.room?.id)||typeof candidate?.token!=='string'||!candidate.token||!candidate.room.syncTest){returnToHostSetup();return}}catch{returnToHostSetup();return}try{const response=await fetch('/api/operator/state',{headers:{Authorization:`Bearer ${candidate.token}`},credentials:'same-origin',cache:'no-store'});if(response.status===401||response.status===404){returnToHostSetup('That show has ended. Reopen it from your show library or start a new one.');return}if(!response.ok)throw new Error('Could not verify the saved show');const data=await response.json();if(data.state?.id!==candidate.room.id){returnToHostSetup('That show has ended. Reopen it from your show library or start a new one.');return}session={...candidate,room:data.state};try{sessionStorage.setItem('crowdsync.operator',JSON.stringify(session))}catch{}showConsole()}catch{session=candidate;showConsole()}}
 async function requireAuthClient(){
   if(!authClient)await refreshAccount();
@@ -134,18 +134,27 @@ function syncShowTimecode(previous,state){
   }
   node.classList.remove('hidden','paused','running','idle');
   node.classList.add(showTimecodeMode);
-  node.textContent=formatShowTimecode(showTimecodeMode==='running'?showTimecodeBaseMs:showTimecodeBaseMs);
+  node.textContent=formatShowTimecode(showTimecodeBaseMs);
   node.dataset.state=showTimecodeMode;
-  node.datetime=`PT${Math.floor(showTimecodeBaseMs/1000)}S`;
-  if(!showTimecodeFrame)showTimecodeFrame=requestAnimationFrame(tickShowTimecode);
+  node.setAttribute('datetime','PT'+Math.floor(showTimecodeBaseMs/1000)+'S');
+  if(showTimecodeMode==='running')scheduleShowTimecodeTicker();else stopShowTimecodeTicker();
 }
-function tickShowTimecode(now){
-  showTimecodeFrame=requestAnimationFrame(tickShowTimecode);
-  if(document.hidden)return;
-  const node=$('#show-timecode');if(!node||node.classList.contains('hidden'))return;
-  const elapsed=showTimecodeMode==='running'?showTimecodeBaseMs+Math.max(0,now-showTimecodeBaseAt):showTimecodeBaseMs;
-  node.textContent=formatShowTimecode(elapsed);
-  node.datetime=`PT${Math.floor(elapsed/1000)}S`;
+function stopShowTimecodeTicker(){if(showTimecodeTimer){clearTimeout(showTimecodeTimer);showTimecodeTimer=0}}
+function scheduleShowTimecodeTicker(){
+  const node=$('#show-timecode');
+  if(!node||document.hidden||!setup.classList.contains('hidden')||node.classList.contains('hidden')||showTimecodeMode!=='running'){stopShowTimecodeTicker();return}
+  if(showTimecodeTimer)return;
+  const elapsed=showTimecodeBaseMs+Math.max(0,performance.now()-showTimecodeBaseAt);
+  showTimecodeTimer=setTimeout(tickShowTimecode,Math.max(16,1000-(elapsed%1000)));
+}
+function tickShowTimecode(){
+  showTimecodeTimer=0;
+  const node=$('#show-timecode');
+  if(!node||document.hidden||!setup.classList.contains('hidden')||node.classList.contains('hidden')||showTimecodeMode!=='running')return;
+  const elapsed=showTimecodeBaseMs+Math.max(0,performance.now()-showTimecodeBaseAt),text=formatShowTimecode(elapsed);
+  if(node.textContent!==text)node.textContent=text;
+  node.setAttribute('datetime','PT'+Math.floor(elapsed/1000)+'S');
+  scheduleShowTimecodeTicker();
 }
 function setDeskStep(step) {
   if (!['audience', 'show', 'effects', 'live'].includes(step)) return;
@@ -499,4 +508,5 @@ if(localUiPreview){$('#download-qr-svg').disabled=true;$('#print-qr').disabled=t
 if(localUiPreview){$('#qr').src='/assets/preview-qr.svg';$('#qr').alt='Sample QR code for local preview; not a live join link';$('#qr').classList.remove('hidden')}
 
 window.addEventListener('crowdsync:toast',event=>toast(event.detail));
+document.addEventListener('visibilitychange',()=>{if(document.hidden)stopShowTimecodeTicker();else scheduleShowTimecodeTicker()});
 document.addEventListener('visibilitychange',()=>{if(document.hidden||!audioContext)return;if(trackSourceMode==='preview'){if(audioContext.state!=='running')audioContext.resume().catch(()=>toast('The browser paused preview audio. Tap Preview to try again.'));return}if(currentState?.status!=='running'||!trackReadyForPlan)return;if(audioContext.state!=='running'){audioContext.resume().then(()=>restoreScheduledTrack(audioContext)).catch(()=>toast('The browser paused show audio. Tap Preview and then Play live to restore sound.'))}else restoreScheduledTrack(audioContext)});

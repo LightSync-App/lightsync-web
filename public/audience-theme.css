@@ -53,7 +53,7 @@ body.audience-page[data-theme="light"] .audience-controls {
 }
 
 body.audience-page .audience-tab {
-  min-height: 40px;
+  min-height: 44px;
   padding: 8px 12px;
   border: 1px solid transparent;
   border-radius: 10px !important;
@@ -312,7 +312,7 @@ body.audience-page .live-guide {
   }
 
   .audience-page .audience-tab {
-    min-height: 38px;
+    min-height: 44px;
     padding: 7px 9px;
     font-size: 10px;
   }
