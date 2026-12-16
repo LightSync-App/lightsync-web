@@ -10,7 +10,7 @@ import { createOperatorDiagnosticsRecorder } from './operator-diagnostics.js?v=d
 import { createLightSyncAuthClient } from './managed-auth.js';
 import { readVerifiedAuth } from './auth-session.js';
 import { discardDisplayVideoAndGetAudio } from './live-audio-capture.js';
-import { isValidSectionName } from './section-validation.js';
+import { isValidSectionName } from './section-name.js';
 const $=(selector)=>document.querySelector(selector);
 const localUiPreview=['localhost','127.0.0.1','::1'].includes(location.hostname)&&new URLSearchParams(location.search).get('ui-preview')==='1';
 let hostLoginIntroTimer=null;

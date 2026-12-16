@@ -1,6 +1,6 @@
 export function isValidSectionName(name) {
   return typeof name === 'string'
-    && name.length >= 1
-    && name.length <= 24
+    && name.trim().length >= 1
+    && name.trim().length <= 24
     && !/[\u0000-\u001f]/.test(name);
 }

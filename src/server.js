@@ -15,6 +15,7 @@ import { assertProductionConfig, issueToken, verifyToken } from './auth.js';
 import { createAccountStore } from './account-store.js';
 import { createManagedTokenVerifier } from './neon-auth.js';
 import { normalizeShowPlan, normalizeTorchSettings, TORCH_EFFECTS } from './safety.js';
+import { isValidSectionName } from '../public/section-name.js';
 
 assertProductionConfig();
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -425,7 +426,7 @@ function validateCommand(message) {
     case 'torch': case 'screen-mode': return typeof message.enabled === 'boolean';
     case 'screen-colors': return typeof message.screenColor === 'string' && /^#[\da-f]{6}$/i.test(message.screenColor) && typeof message.accentColor === 'string' && /^#[\da-f]{6}$/i.test(message.accentColor);
     case 'show-plan': return message.plan === null || normalizeShowPlan(message.plan).ok;
-    case 'groups': return Array.isArray(message.groups) && (message.groups.length === 0 || (message.groups.length >= 1 && message.groups.length <= 6 && message.groups.every((name) => typeof name === 'string' && name.trim().length >= 1 && name.trim().length <= 24 && !/[\u0000-\u001f]/.test(name)))) && new Set(message.groups.map((name) => name.trim().toLocaleLowerCase())).size === message.groups.length;
+    case 'groups': return Array.isArray(message.groups) && (message.groups.length === 0 || (message.groups.length >= 1 && message.groups.length <= 6 && message.groups.every(isValidSectionName))) && new Set(message.groups.map((name) => name.trim().toLocaleLowerCase())).size === message.groups.length;
     case 'section-effect': return Number.isSafeInteger(message.groupIndex) && message.groupIndex >= 0 && typeof message.effect === 'string' && Object.hasOwn(TORCH_EFFECTS, message.effect) && (message.rate === undefined || (typeof message.rate === 'number' && Number.isFinite(message.rate) && message.rate >= 0 && message.rate <= 3)) && (message.screenColor === undefined || (typeof message.screenColor === 'string' && /^#[\da-f]{6}$/i.test(message.screenColor))) && (message.accentColor === undefined || (typeof message.accentColor === 'string' && /^#[\da-f]{6}$/i.test(message.accentColor)));
     case 'marquee': return typeof message.text === 'string' && message.text.length <= 500;
     default: return true;
@@ -619,7 +620,7 @@ app.get('/join/:id', async (req, reply) => {
   return reply.type('text/html; charset=utf-8').send(await fs.readFile(path.join(publicDir, 'audience.html')));
 });
 app.get('/assets/:file', async (req, reply) => {
-  const allowed = new Set(['home.js', 'login.js', 'auth-session.js', 'operator.js', 'operator-diagnostics.js', 'operator-connection.js', 'reconnect-policy.js', 'audience.js', 'audience-immersive.js', 'audience-theme.css', 'controller-workspace.js', 'show-planner.js', 'music-playlist.js', 'keyframe-editor.js', 'custom-color-picker.js', 'effects-studio.js', 'lucide.js', 'safety.js', 'torch-actuator.js', 'audience-state-gate.js', 'clock-sync.js', 'live-audio-analysis.js', 'live-audio-capture.js', 'live-audio-worklet.js', 'section-validation.js', 'styles.css', 'offset-wheel.html', 'offset-wheel.css', 'offset-wheel.js', 'preview-qr.svg', 'host-intro-bootstrap.js']);
+  const allowed = new Set(['home.js', 'login.js', 'auth-session.js', 'operator.js', 'operator-diagnostics.js', 'operator-connection.js', 'reconnect-policy.js', 'audience.js', 'audience-immersive.js', 'audience-theme.css', 'controller-workspace.js', 'show-planner.js', 'music-playlist.js', 'keyframe-editor.js', 'custom-color-picker.js', 'effects-studio.js', 'lucide.js', 'safety.js', 'section-name.js', 'torch-actuator.js', 'audience-state-gate.js', 'clock-sync.js', 'live-audio-analysis.js', 'live-audio-capture.js', 'live-audio-worklet.js', 'styles.css', 'offset-wheel.html', 'offset-wheel.css', 'offset-wheel.js', 'preview-qr.svg', 'host-intro-bootstrap.js']);
   if (!allowed.has(req.params.file)) return reply.code(404).send({ error: 'Not found' });
   const isVersionedAsset = typeof req.query.v === 'string' && /^[A-Za-z0-9._-]{1,80}$/.test(req.query.v);
   reply.header('Cache-Control', isVersionedAsset ? 'public, max-age=31536000, immutable' : 'no-store');
