@@ -1,22 +1,18 @@
-if (process.env.NODE_ENV !== 'test') {
-  const { config } = await import('dotenv');
-  config({ path: existsSync('.env') ? '.env' : '.env.local' });
-}
+import './load-env.js';
 import Fastify, { LogController } from 'fastify';
 import { WebSocketServer, WebSocket } from 'ws';
 import QRCode from 'qrcode';
 import crypto from 'node:crypto';
 import { performance, monitorEventLoopDelay } from 'node:perf_hooks';
-import { existsSync } from 'node:fs';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { assertProductionConfig, issueToken, verifyToken } from './auth.js';
 import { createAccountStore } from './account-store.js';
 import { createManagedTokenVerifier } from './neon-auth.js';
 import { normalizeShowPlan, normalizeTorchSettings, TORCH_EFFECTS } from './safety.js';
 import { isValidSectionName } from '../public/section-name.js';
 
+const { assertProductionConfig, issueToken, verifyToken } = await import('./auth.js');
 assertProductionConfig();
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const publicDir = path.join(root, 'public');

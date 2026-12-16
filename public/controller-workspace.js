@@ -604,7 +604,7 @@ preferenceDialog.querySelector('.reset-layout').addEventListener('click', () => 
     }
   }
   try { localStorage.removeItem(STORAGE_KEY); localStorage.removeItem(THEME_KEY); localStorage.removeItem(PERFORMANCE_KEY); } catch {}
-  setTheme('dark'); setPerformanceMode(false); saveWorkspace(); renderWindowSettings();
+  setTheme('dark'); setPerformanceMode(false); setWorkspaceMode('tabs'); saveWorkspace(); renderWindowSettings();
 });
 contextMenu.addEventListener('click', (event) => {
   const action = event.target.closest('[data-action]')?.dataset.action;
