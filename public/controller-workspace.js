@@ -1,3 +1,5 @@
+import { holdToConfirm, showOriginDialog } from './ui-motion.js';
+
 const STORAGE_KEY = 'crowdsync.controller.workspace.v2';
 const LAYOUT_PRESETS_KEY = 'crowdsync.controller.workspace-presets.v1';
 const THEME_KEY = 'crowdsync.controller.theme.v1';
@@ -18,6 +20,14 @@ preferenceDialog.className = 'controller-preferences-dialog';
 preferenceDialog.setAttribute('aria-labelledby', 'controller-preferences-title');
   preferenceDialog.innerHTML = '<form method="dialog"><header><div><div class="eyebrow">PRODUCTION DESK</div><h2 id="controller-preferences-title">Control desk settings</h2></div><button class="square-icon" value="close" aria-label="Close preferences"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m18 6-12 12M6 6l12 12"/></svg></button></header><p class="preferences-copy">Tune your production workspace. Layout and appearance stay saved on this device.</p><section class="preference-section workspace-layout-section"><h3>Saved workspace layouts</h3><p class="small-copy">Save window positions, sizes, visibility and arrangement for reuse on another show.</p><div class="workspace-layout-save-row"><input id="workspace-layout-name" maxlength="40" placeholder="Name this layout" aria-label="Workspace layout name"><button id="save-workspace-layout" class="button button-secondary" type="button">Save current</button></div><div class="workspace-layout-load-row"><select id="workspace-layout-select" aria-label="Saved workspace layouts"><option value="">No saved layouts</option></select><button id="load-workspace-layout" class="button button-secondary" type="button" disabled>Load</button><button id="delete-workspace-layout" class="button button-quiet" type="button" disabled>Delete</button></div><p id="workspace-layout-status" class="small-copy" aria-live="polite"></p></section><section class="preference-section theme-section"><h3>Theme</h3><p class="small-copy">Pick a palette or save your own colors for this browser.</p><div class="preference-choice-row"><button type="button" data-theme-choice="dark">Dark</button><button type="button" data-theme-choice="light">Light</button><button type="button" data-theme-choice="aurora">Aurora</button><button type="button" data-theme-choice="ember">Ember</button></div><div class="theme-save-row"><input id="custom-theme-name" maxlength="32" placeholder="Name a theme" aria-label="Custom theme name"><select id="saved-theme-select" aria-label="Saved custom themes"><option value="">Saved themes</option></select><button id="load-custom-theme" class="button button-secondary" type="button" disabled>Use</button><button id="delete-custom-theme" class="button button-quiet" type="button" disabled>Delete</button></div><div class="theme-color-fields"><label>Background<input data-theme-color="bg" type="color" value="#090909"></label><label>Panel<input data-theme-color="panel" type="color" value="#111110"></label><label>Raised<input data-theme-color="raised" type="color" value="#191917"></label><label>Lines<input data-theme-color="line" type="color" value="#363632"></label><label>Text<input data-theme-color="text" type="color" value="#f2f1ec"></label><label>Accent<input data-theme-color="action" type="color" value="#b8a8ff"></label></div><button id="save-custom-theme" class="button button-secondary" type="button">Save custom theme</button><p id="theme-status" class="small-copy" aria-live="polite"></p></section><section class="preference-section"><h3>Workspace layout</h3><p class="small-copy">Choose a step-by-step flow or keep every control on one scrollable desk.</p><div class="preference-choice-row"><button type="button" data-workspace-mode="tabs">Tabbed workflow</button><button type="button" data-workspace-mode="all">Full desk</button></div></section><section class="preference-section"><label class="preference-switch"><span><strong>Performance mode</strong><small>Reduce background movement and interface transitions.</small></span><input id="performance-mode" type="checkbox"><i aria-hidden="true"></i></label></section><section class="preference-section"><h3>Workspace windows</h3><div class="workspace-window-list"></div><button class="button button-secondary restore-all" type="button">Restore all windows</button><button class="button button-quiet reset-layout" type="button">Reset layout and preferences</button></section></form>';
 document.body.append(preferenceDialog);
+const accountControls = document.querySelector('#account-controls');
+if (accountControls) {
+  const accountSection = document.createElement('section');
+  accountSection.className = 'preference-section account-settings-section';
+  accountSection.innerHTML = '<h3>Account</h3>';
+  accountSection.append(accountControls);
+  preferenceDialog.querySelector('.preferences-copy').insertAdjacentElement('afterend', accountSection);
+}
 preferenceDialog.querySelectorAll('[data-theme-choice="aurora"],[data-theme-choice="ember"],.theme-save-row,.theme-color-fields,#save-custom-theme,#theme-status').forEach((element) => element.remove());
 preferenceDialog.querySelector('.theme-section>.small-copy').textContent = 'Choose a dark or light control desk.';
 preferenceDialog.querySelector('form').insertAdjacentHTML('beforeend', '<section class="preference-section experimental-tools-section" aria-labelledby="experimental-tools-title"><h3 id="experimental-tools-title">Experimental Beta Tools</h3><p class="small-copy">Optional live DJ input. Audio is analyzed in this browser; raw audio is never uploaded, broadcast, or saved.</p><label class="preference-switch"><span><strong>Enable live audio reactions</strong><small>Off by default. Enabling does not start the microphone; start it below when the show is running.</small></span><input id="live-audio-opt-in" type="checkbox"><i aria-hidden="true"></i></label><div class="live-audio-controls"><label for="live-audio-device">USB mixer / audio input<select id="live-audio-device"><option value="">Default input</option></select></label><div><button id="live-audio-refresh" class="button button-secondary" type="button">Refresh inputs</button><button id="live-audio-start" class="button button-primary" type="button" disabled>Start live reactions</button><button id="live-audio-stop" class="button button-quiet" type="button" disabled>Stop</button></div><p id="live-audio-status" class="small-copy" role="status" aria-live="polite">Off. Select an input and opt in to use this experimental feature.</p></div></section>');
@@ -39,7 +49,7 @@ addWindowButton.innerHTML = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d
 const addWindowDialog = document.createElement('dialog');
 addWindowDialog.className = 'add-window-dialog';
 addWindowDialog.setAttribute('aria-labelledby', 'add-window-title');
-addWindowDialog.innerHTML = '<header><div><div class="eyebrow">WORKSPACE</div><h2 id="add-window-title">Open a panel</h2></div><button class="square-icon" value="close" formmethod="dialog" aria-label="Close panel picker"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m18 6-12 12M6 6l12 12"/></svg></button></header><p>Drag a title bar to reorder panels; windows snap to the grid. Resize within each panel’s size limits. Right-click a panel to hide it.</p><div class="add-window-options"><button type="button" data-add-window="sync-check"><strong>Sync check</strong><small>Manage the audience timing test.</small></button><button type="button" data-add-window="join-code"><strong>Room code &amp; QR</strong><small>Share the room with guests.</small></button><button type="button" data-add-window="effect-library"><strong>Effects library</strong><small>Choose and preview built-in looks.</small></button><button type="button" data-add-window="color-palette"><strong>Color palette</strong><small>Choose colors for live lighting and cue designs.</small></button><button type="button" data-add-window="cue-sheet"><strong>Songs &amp; beat cues</strong><small>Upload audio, analyze rhythm, and create a light score.</small></button><button type="button" data-add-window="keyframe-timeline"><strong>Keyframe timeline</strong><small>Arrange light changes along detected beats.</small></button><button type="button" data-add-window="crowd-preview"><strong>Audience preview</strong><small>Preview the selected show output.</small></button><button type="button" data-add-window="show-controls"><strong>Live controls</strong><small>Transport, output and audience messaging.</small></button><button type="button" data-add-window="show-activity"><strong>Show activity</strong><small>Recent room events and connection status.</small></button></div>';
+addWindowDialog.innerHTML = '<header><div><div class="eyebrow">WORKSPACE</div><h2 id="add-window-title">Open a panel</h2></div><button class="square-icon" value="close" formmethod="dialog" aria-label="Close panel picker"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m18 6-12 12M6 6l12 12"/></svg></button></header><p>Drag a title bar to reorder panels; windows snap to the grid. Resize within each panel’s size limits. Right-click a panel to hide it.</p><div class="add-window-options"><button type="button" data-add-window="sync-check"><strong>Sync check</strong><small>Manage the audience timing test.</small></button><button type="button" data-add-window="join-code"><strong>Room code &amp; QR</strong><small>Share the room with guests.</small></button><button type="button" data-add-window="effect-library"><strong>Effects library</strong><small>Choose and preview built-in looks.</small></button><button type="button" data-add-window="effects-library"><strong>Effect Library</strong><small>Browse patterns for a custom score.</small></button><button type="button" data-add-window="effects-timeline"><strong>Effects Timeline</strong><small>Arrange clips across Everyone and sections.</small></button><button type="button" data-add-window="effects-properties"><strong>Effect Properties</strong><small>Edit a selected clip and its output.</small></button><button type="button" data-add-window="effects-custom"><strong>Custom Effects</strong><small>Save, edit, delete, or export custom scores.</small></button><button type="button" data-add-window="effects-preview"><strong>Effects Preview</strong><small>Follow the score across simulated sections.</small></button><button type="button" data-add-window="color-palette"><strong>Color palette</strong><small>Choose colors for live lighting and cue designs.</small></button><button type="button" data-add-window="cue-sheet"><strong>Songs &amp; beat cues</strong><small>Upload audio, analyze rhythm, and create a light score.</small></button><button type="button" data-add-window="keyframe-timeline"><strong>Keyframe timeline</strong><small>Arrange light changes along detected beats.</small></button><button type="button" data-add-window="crowd-preview"><strong>Audience preview</strong><small>Preview the selected show output.</small></button><button type="button" data-add-window="show-controls"><strong>Live controls</strong><small>Transport, output and audience messaging.</small></button><button type="button" data-add-window="show-activity"><strong>Show activity</strong><small>Recent room events and connection status.</small></button></div>';
 document.body.append(addWindowDialog);
 const consoleView = document.querySelector('#console');
 const consoleActions = consoleView?.querySelector('.console-heading-actions');
@@ -114,6 +124,7 @@ function applyWorkspaceSnapshot(snapshot) {
   contextMenu.classList.add('hidden'); saveWorkspace();
 }
 function labelFor(card) {
+  if (card.dataset.windowLabel) return card.dataset.windowLabel;
   const labels = [
     ['audience-setup-card', 'AUDIENCE SYNC'], ['join-card', 'JOIN CODE'],
     ['crowd-preview-card', 'CROWD MONITOR'], ['effects-card', 'LIGHT DESIGN'], ['color-palette-card', 'COLOR PALETTE'],
@@ -182,7 +193,7 @@ function setupRoots() {
         if (card.querySelectorAll(':scope > .workspace-resize-handle').length !== 8) addWindowBar(card);
         continue;
       }
-      const id = card.classList.contains('audience-setup-card') ? 'sync-check'
+      const id = card.dataset.windowId || (card.classList.contains('audience-setup-card') ? 'sync-check'
         : card.classList.contains('join-card') ? 'join-code'
           : card.classList.contains('crowd-preview-card') ? 'crowd-preview'
               : card.classList.contains('effects-card') ? 'effect-library'
@@ -190,7 +201,7 @@ function setupRoots() {
                   : card.classList.contains('keyframe-timeline-card') ? 'keyframe-timeline'
               : card.classList.contains('cue-builder-card') ? 'cue-sheet'
                 : card.classList.contains('live-controls-card') ? 'show-controls'
-                  : card.classList.contains('activity-card') ? 'show-activity' : `window-${children.indexOf(card)}`;
+                  : card.classList.contains('activity-card') ? 'show-activity' : `window-${children.indexOf(card)}`);
       card.dataset.windowId = id;
       card.dataset.workspaceReady = 'true';
       addWindowBar(card);
@@ -198,8 +209,12 @@ function setupRoots() {
       card.addEventListener('contextmenu', (event) => {
         if (event.target.closest('input,textarea,select,button,a,[contenteditable="true"]')) return;
         event.preventDefault(); activeMenuWindow = card;
-        contextMenu.style.left = `${Math.max(8, Math.min(event.clientX, innerWidth - 190))}px`;
-        contextMenu.style.top = `${Math.max(8, Math.min(event.clientY, innerHeight - 94))}px`;
+        const left = Math.max(8, Math.min(event.clientX, innerWidth - 190));
+        const top = Math.max(8, Math.min(event.clientY, innerHeight - 94));
+        contextMenu.style.left = `${left}px`;
+        contextMenu.style.top = `${top}px`;
+        contextMenu.style.setProperty('--menu-origin-x', `${Math.max(0, Math.min(190, event.clientX - left))}px`);
+        contextMenu.style.setProperty('--menu-origin-y', `${Math.max(0, Math.min(94, event.clientY - top))}px`);
         contextMenu.classList.remove('hidden');
       });
     }
@@ -238,6 +253,8 @@ function updateDragField(event) {
   event.currentTarget.style.setProperty('--pointer-y', `${event.clientY - bounds.top}px`);
 }
 function defaultColumns(card) {
+  if (card.classList.contains('effects-timeline-window') || card.classList.contains('effects-preview-window')) return 12;
+  if (card.classList.contains('effects-library-window') || card.classList.contains('effects-custom-window') || card.classList.contains('effects-properties-window')) return 4;
   if (card.classList.contains('cue-builder-card') || card.classList.contains('keyframe-timeline-card')) return 12;
   if (card.classList.contains('color-palette-card')) return 12;
   if (card.classList.contains('audience-setup-card') || card.classList.contains('live-controls-card')) return 8;
@@ -246,6 +263,8 @@ function defaultColumns(card) {
   return 6;
 }
 function columnBounds(card) {
+  if (card.classList.contains('effects-timeline-window') || card.classList.contains('effects-preview-window')) return { min: 8, max: 12 };
+  if (card.classList.contains('effects-library-window') || card.classList.contains('effects-custom-window') || card.classList.contains('effects-properties-window')) return { min: 4, max: 8 };
   if (card.classList.contains('cue-builder-card') || card.classList.contains('keyframe-timeline-card')) return { min: 8, max: 12 };
   if (card.classList.contains('audience-setup-card') || card.classList.contains('live-controls-card')) return { min: 6, max: 12 };
   if (card.classList.contains('join-card') || card.classList.contains('activity-card')) return { min: 4, max: 6 };
@@ -555,9 +574,16 @@ function loadWorkspacePreset() {
   applyWorkspaceSnapshot(preset.state);
   preferenceDialog.querySelector('#workspace-layout-status').textContent = `“${preset.name}” applied.`;
 }
-function deleteWorkspacePreset() {
+async function deleteWorkspacePreset() {
   const id = preferenceDialog.querySelector('#workspace-layout-select').value;
   if (!id) return;
+  const preset = workspacePresets.find((item) => item.id === id);
+  if (!preset || !await holdToConfirm({
+    trigger: preferenceDialog.querySelector('#delete-workspace-layout'),
+    title: 'Delete saved layout?',
+    message: `Delete “${preset?.name || 'this layout'}” from this browser?`,
+    actionLabel: 'Hold to delete',
+  })) return;
   workspacePresets = workspacePresets.filter((item) => item.id !== id);
   try { localStorage.setItem(LAYOUT_PRESETS_KEY, JSON.stringify(workspacePresets)); } catch {}
   renderWorkspacePresets(); preferenceDialog.querySelector('#workspace-layout-status').textContent = 'Saved layout deleted.';
@@ -580,7 +606,7 @@ function setPerformanceMode(enabled) {
 
 setupRoots();
 try { setTheme(localStorage.getItem(THEME_KEY) || 'dark'); setPerformanceMode(localStorage.getItem(PERFORMANCE_KEY) === 'reduced'); setWorkspaceMode(localStorage.getItem(WORKSPACE_MODE_KEY) || 'tabs'); } catch { setTheme('dark'); setPerformanceMode(false); setWorkspaceMode('tabs'); }
-prefsButton?.addEventListener('click', () => { renderWindowSettings(); preferenceDialog.showModal(); document.dispatchEvent(new CustomEvent('lightsync:preferences-open')); });
+prefsButton?.addEventListener('click', () => { renderWindowSettings(); showOriginDialog(preferenceDialog, prefsButton); document.dispatchEvent(new CustomEvent('lightsync:preferences-open')); });
 renderWorkspacePresets();
 preferenceDialog.querySelector('#save-workspace-layout').addEventListener('click', saveWorkspacePreset);
 preferenceDialog.querySelector('#load-workspace-layout').addEventListener('click', loadWorkspacePreset);
@@ -590,7 +616,13 @@ preferenceDialog.querySelectorAll('[data-workspace-mode]').forEach((button) => b
 preferenceDialog.querySelectorAll('[data-theme-choice]').forEach((button) => button.addEventListener('click', () => setTheme(button.dataset.themeChoice)));
 preferenceDialog.querySelector('#performance-mode').addEventListener('change', (event) => setPerformanceMode(event.target.checked));
 preferenceDialog.querySelector('.restore-all').addEventListener('click', restoreWindows);
-preferenceDialog.querySelector('.reset-layout').addEventListener('click', () => {
+preferenceDialog.querySelector('.reset-layout').addEventListener('click', async (event) => {
+  if (!await holdToConfirm({
+    trigger: event.currentTarget,
+    title: 'Reset workspace?',
+    message: 'Restore the default window layout and clear saved appearance and performance preferences on this device.',
+    actionLabel: 'Hold to reset',
+  })) return;
   for (const root of roots) {
     const byId = new Map([...root.querySelectorAll(':scope > .workspace-window')].map((node) => [node.dataset.windowId, node]));
     for (const id of defaultOrders.get(root.dataset.workspaceGrid) || []) if (byId.has(id)) root.append(byId.get(id));
@@ -626,6 +658,6 @@ function openWorkspaceWindow(id) {
   addWindowDialog.close(); saveWorkspace();
   requestAnimationFrame(() => { card.scrollIntoView({ behavior: 'smooth', block: 'center' }); card.classList.add('workspace-window-opened'); setTimeout(() => card.classList.remove('workspace-window-opened'), 900); });
 }
-addWindowButton.addEventListener('click', () => addWindowDialog.showModal());
+addWindowButton.addEventListener('click', () => showOriginDialog(addWindowDialog, addWindowButton));
 addWindowDialog.querySelector('.square-icon').addEventListener('click', (event) => { event.preventDefault(); addWindowDialog.close(); });
 addWindowDialog.querySelectorAll('[data-add-window]').forEach((button) => button.addEventListener('click', () => openWorkspaceWindow(button.dataset.addWindow)));

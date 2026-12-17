@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { compileEffectCues, serializeEffect } from '../public/effects-studio.js';
+import { sampleScreen, sampleTorch, showStateAt } from '../public/safety.js';
 
 const defaults = { screenColor: '#25c3e8', accentColor: '#a855f7', rate: 1.2 };
 
@@ -67,4 +68,23 @@ test('Effects Studio marks saved clip plans as looping and exports portable JSON
     clips: [{ at: 0, endAt: 8_000, effect: 'pulse', rate: 1.2, screenColor: '#ff315a', accentColor: '#ffd21f', group: null }],
   });
   assert.throws(() => compileEffectCues({ durationSeconds: 10, cues: [{ atMs: 0, effect: 'pulse' }] }, { ...defaults, loop: true }), /duration-based/);
+});
+
+test('Effects Studio output targets preserve screen-only clips while retaining legacy compatibility', () => {
+  const plan = compileEffectCues({ durationMs: 10_000, clips: [
+    { at: 0, endAt: 10_000, effect: 'pulse', rate: 1.2, screenColor: '#ff315a', accentColor: '#ffd21f', group: null, output: 'screen' },
+  ] }, defaults);
+  const state = showStateAt({ status: 'running', startedAt: 0, torchEnabled: true, showPlan: plan }, 25);
+  assert.equal(sampleTorch(state, 25), false);
+  assert.equal(sampleScreen(state, 25), true);
+
+  const legacyPlan = compileEffectCues({ durationMs: 10_000, clips: [
+    { at: 0, endAt: 10_000, effect: 'pulse', rate: 1.2, screenColor: '#ff315a', accentColor: '#ffd21f', group: null },
+  ] }, defaults);
+  const legacyState = showStateAt({ status: 'running', startedAt: 0, torchEnabled: true, showPlan: legacyPlan }, 25);
+  assert.equal(sampleTorch(legacyState, 25), true);
+  assert.equal(sampleScreen(legacyState, 25), true);
+  assert.throws(() => compileEffectCues({ durationMs: 10_000, clips: [
+    { at: 0, endAt: 10_000, effect: 'pulse', rate: 1.2, screenColor: '#ff315a', accentColor: '#ffd21f', group: null, output: 'network' },
+  ] }, defaults));
 });

@@ -1,4 +1,4 @@
-import { MAX_EFFECT_CLIPS, normalizeShowPlan, sampleTorch, showStateAt } from './safety.js';
+import { MAX_EFFECT_CLIPS, createTorchGovernor, maxRateForEffect, normalizeShowPlan, sampleScreen, sampleTorch, showStateAt } from './safety.js';
 
 const STORAGE_KEY = 'lightsync.effects-studio.v1';
 const MAX_SLOTS = 5;
@@ -72,13 +72,14 @@ function createClip(effect, at, duration, group, defaults) {
     rate: defaults.rate,
     screenColor: defaults.screenColor,
     accentColor: defaults.accentColor,
+    output: 'screen',
     group,
   };
 }
 function cleanClips(clips, durationMs) {
   if (!Array.isArray(clips)) return [];
   return clips.slice(0, MAX_CUES).filter((clip) => clip && Number.isSafeInteger(clip.at) && Number.isSafeInteger(clip.endAt) && clip.at >= 0 && clip.endAt > clip.at && clip.endAt <= durationMs && SUPPORTED_EFFECTS.has(clip.effect))
-    .map((clip) => ({ id: clip.id || `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, at: clip.at, endAt: clip.endAt, effect: clip.effect, rate: Number.isFinite(clip.rate) ? clip.rate : 1.2, screenColor: /^#[\da-f]{6}$/i.test(clip.screenColor) ? clip.screenColor.toLowerCase() : '#25c3e8', accentColor: /^#[\da-f]{6}$/i.test(clip.accentColor) ? clip.accentColor.toLowerCase() : '#a855f7', group: Number.isSafeInteger(clip.group) ? clip.group : null }));
+    .map((clip) => ({ id: clip.id || `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, at: clip.at, endAt: clip.endAt, effect: clip.effect, rate: Number.isFinite(clip.rate) ? clip.rate : 1.2, screenColor: /^#[\da-f]{6}$/i.test(clip.screenColor) ? clip.screenColor.toLowerCase() : '#25c3e8', accentColor: /^#[\da-f]{6}$/i.test(clip.accentColor) ? clip.accentColor.toLowerCase() : '#a855f7', ...(clip.output === 'screen' || clip.output === 'torch' ? { output: clip.output } : {}), group: Number.isSafeInteger(clip.group) ? clip.group : null }));
 }
 function readSlots() {
   try {
@@ -108,17 +109,21 @@ function readSlots() {
   } catch { return Array(MAX_SLOTS).fill(null); }
 }
 
-export function initializeEffectsStudio({ effects, getSections, getDefaults, onApply, notify }) {
+export function initializeEffectsStudio({ effects, getSections, getDefaults, getPalettes = () => [], onApply, notify }) {
   const $ = (selector) => document.querySelector(selector);
-  const slots = $('#effects-studio-slots-list'), emptyLibrary = $('#effects-studio-empty-library');
+  const slots = $('#effects-studio-slots-list'), homeSlots = $('#effects-studio-home-slots-list');
+  const emptyLibrary = $('#effects-studio-empty-library'), homeEmptyLibrary = $('#effects-studio-home-empty-library');
   const library = $('#effects'), libraryHome = $('#effects-light-design-home'), libraryDock = $('#effects-studio-library');
   const timeline = $('#effects-studio-timeline'), ruler = $('#effects-studio-ruler'), tracks = $('#effects-studio-tracks');
   const playhead = $('#effects-studio-playhead'), previewToggle = $('#effects-studio-preview-toggle');
-  if (!slots || !emptyLibrary || !library || !libraryHome || !libraryDock || !timeline || !ruler || !tracks || !playhead || !previewToggle) return;
+  const clipMenu = $('#effects-studio-clip-menu'), crowd = $('#effects-studio-crowd');
+  if (!slots || !homeSlots || !emptyLibrary || !homeEmptyLibrary || !library || !libraryHome || !libraryDock || !timeline || !ruler || !tracks || !playhead || !previewToggle || !clipMenu || !crowd) return;
 
   let saved = readSlots();
   let working = { name: '', durationMs: DEFAULT_SCORE_MS, clips: [] };
-  let selectedId = null, editingSlot = -1, pointerDrag = null;
+  let selectedId = null, editingSlot = -1, pointerDrag = null, clipboardClip = null, selectedGroup = null, hasSelectedGroup = false, zoom = 1;
+  let crowdSignature = '', crowdDevices = [];
+  let propertyPreviewTimer = 0, propertyPreviewClipId = null, propertyPreviewGovernor = createTorchGovernor();
   let previewTimeMs = 0, previewPlaying = false, previewStartedAt = 0, previewFrame = null;
   const tell = (message) => notify?.(message);
   const clipById = (id) => working.clips.find((clip) => clip.id === id);
@@ -150,7 +155,7 @@ export function initializeEffectsStudio({ effects, getSections, getDefaults, onA
   };
   const setWorking = (item, slot) => {
     working = { name: item?.name || '', durationMs: item?.durationMs || DEFAULT_SCORE_MS, clips: cleanClips(item?.clips || [], item?.durationMs || DEFAULT_SCORE_MS) };
-    selectedId = null;
+    selectedId = null; selectedGroup = null; hasSelectedGroup = false;
     editingSlot = slot;
     stopPreview();
     previewTimeMs = 0;
@@ -173,6 +178,49 @@ export function initializeEffectsStudio({ effects, getSections, getDefaults, onA
     playhead.max = String(working.durationMs);
     playhead.value = String(Math.min(working.durationMs, previewTimeMs));
     $('#effects-studio-playhead-time').textContent = formatTimecode(previewTimeMs);
+    $('#effects-studio-clock').textContent = formatTimecode(previewTimeMs);
+    if (previewPlaying && x > timeline.scrollLeft + timeline.clientWidth - 150) timeline.scrollLeft = Math.max(0, x - timeline.clientWidth + 150);
+  };
+  const renderCrowd = (plan) => {
+    const sectionClips = working.clips.some((clip) => clip.group !== null);
+    const groups = sectionClips
+      ? (getSections().length ? getSections().map((section) => ({ index: section.index, name: section.name })) : [...new Set(working.clips.filter((clip) => clip.group !== null).map((clip) => clip.group))].map((index) => ({ index, name: `Section ${index + 1}` })))
+      : [{ index: null, name: 'Everyone' }];
+    const signature = groups.map((group) => `${group.index}:${group.name}`).join('|');
+    if (signature !== crowdSignature) {
+      crowdSignature = signature;
+      crowd.replaceChildren();
+      crowdDevices = [];
+      for (const group of groups) {
+        const row = document.createElement('div'), label = document.createElement('strong'), devices = document.createElement('div');
+        row.className = 'effects-simulated-section';
+        label.textContent = group.name;
+        label.title = group.index === null ? 'All joined audience devices' : `Simulated devices in ${group.name}`;
+        devices.className = 'effects-simulated-devices';
+        for (let index = 0; index < 12; index++) {
+          const device = document.createElement('span');
+          device.className = 'effects-simulated-device';
+          device.setAttribute('aria-hidden', 'true');
+          devices.append(device);
+          crowdDevices.push({ group: group.index, index, node: device, governor: createTorchGovernor() });
+        }
+        row.append(label, devices);
+        crowd.append(row);
+      }
+    }
+    for (const device of crowdDevices) {
+      const state = showStateAt({ status: 'running', startedAt: 0, torchEnabled: true, enhancedProtection: defaults().enhancedProtection, screenMode: false, showPlan: plan }, previewTimeMs, device.group);
+      const active = state.activeCues || [];
+      const hasScreen = active.some((clip) => clip.output !== 'torch');
+      const hasTorch = active.some((clip) => clip.output !== 'screen');
+      const seed = ((device.group ?? 0) + 1) * 7919 + device.index * 104729;
+      const screenWanted = hasScreen && sampleScreen(state, previewTimeMs, seed, device.index, 12);
+      const torchWanted = hasTorch && sampleTorch(state, previewTimeMs, seed, device.index, 12);
+      const wanted = screenWanted || torchWanted;
+      const safe = device.governor(wanted, performance.now(), defaults().enhancedProtection);
+      device.node.classList.toggle('is-lit', safe);
+      device.node.style.setProperty('--device-color', screenWanted && safe ? state.screenColor : '#fff');
+    }
   };
   const renderPreview = () => {
     const effectName = $('#effects-studio-preview-effect'), swatch = $('#effects-studio-preview-swatch');
@@ -188,29 +236,33 @@ export function initializeEffectsStudio({ effects, getSections, getDefaults, onA
       swatch.textContent = '—';
       colorLabel.textContent = 'Screen output · —';
       torch.classList.remove('is-on');
-      torch.textContent = 'Torch off';
+      torch.textContent = 'Flashlight off';
+      renderCrowd({ durationMs: working.durationMs, clips: [] });
       return;
     }
     const plan = compileEffectCues(working, defaults());
-    const groupIndex = clipById(selectedId)?.group ?? null;
     const baseState = { status: 'running', startedAt: 0, torchEnabled: true, screenMode: true, showPlan: plan };
-    const state = showStateAt(baseState, previewTimeMs, groupIndex);
+    const state = showStateAt(baseState, previewTimeMs, hasSelectedGroup ? selectedGroup : null);
     const activeCues = state.activeCues || [];
     if (!activeCues.length) {
       effectName.textContent = 'No effect at playhead';
       swatch.style.backgroundColor = 'transparent';
       swatch.textContent = '—';
       colorLabel.textContent = 'Screen output · —';
+      torch.classList.remove('is-on');
+      torch.textContent = 'Flashlight off';
     } else {
       const names = activeCues.map((clip) => effects.find(([id]) => id === clip.effect)?.[1] || clip.effect);
       effectName.textContent = names.join(' + ');
       swatch.style.backgroundColor = state.screenColor;
       swatch.textContent = '';
-      colorLabel.textContent = `Screen output · ${state.screenColor.toUpperCase()}`;
+      const outputs = [...new Set(activeCues.map((clip) => clip.output || 'screen'))];
+      colorLabel.textContent = `${outputs.map((output) => output === 'torch' ? 'Flashlight' : 'Screen').join(' + ')} · ${state.screenColor.toUpperCase()}`;
+      const torchOn = activeCues.some((clip) => clip.output === 'torch') && sampleTorch({ ...state, activeCues: activeCues.filter((clip) => clip.output === 'torch') }, previewTimeMs);
+      torch.classList.toggle('is-on', torchOn);
+      torch.textContent = torchOn ? 'Flashlight pulse' : 'Flashlight off';
     }
-    const torchOn = sampleTorch(state, previewTimeMs);
-    torch.classList.toggle('is-on', torchOn);
-    torch.textContent = torchOn ? 'Torch pulse' : 'Torch off';
+    renderCrowd(plan);
   };
   const updatePreviewTime = (timeMs, snapToGrid = false) => {
     const bounded = Math.max(0, Math.min(working.durationMs, timeMs));
@@ -249,46 +301,127 @@ export function initializeEffectsStudio({ effects, getSections, getDefaults, onA
     previewFrame = requestAnimationFrame(tickPreview);
   };
   const renderSlots = () => {
-    slots.replaceChildren();
-    for (let index = 0; index < MAX_SLOTS; index++) {
-      const item = saved[index];
-      if (!item) {
-        const button = document.createElement('button');
-        button.type = 'button'; button.className = 'effects-studio-slot';
-        button.textContent = `+ Slot ${index + 1}`;
-        button.setAttribute('aria-label', `Create effect in slot ${index + 1}`);
-        button.addEventListener('click', () => {
-          setWorking({ name: '', durationMs: DEFAULT_SCORE_MS, clips: [] }, index);
-          $('[data-step="effects"]').click();
+    const renderList = (container) => {
+      container.replaceChildren();
+      for (let index = 0; index < MAX_SLOTS; index++) {
+        const item = saved[index];
+        if (!item) {
+          const button = document.createElement('button');
+          button.type = 'button'; button.className = 'effects-studio-slot';
+          button.textContent = `+ Slot ${index + 1}`;
+          button.setAttribute('aria-label', `Create effect in slot ${index + 1}`);
+          button.addEventListener('click', () => {
+            setWorking({ name: '', durationMs: DEFAULT_SCORE_MS, clips: [] }, index);
+            $('[data-step="effects"]').click();
+          });
+          container.append(button);
+          continue;
+        }
+        const card = document.createElement('div'), title = document.createElement('strong'), actions = document.createElement('div');
+        card.className = `effects-studio-slot-card${editingSlot === index ? ' selected' : ''}`;
+        title.className = 'effects-studio-slot-name'; title.textContent = item.name;
+        actions.className = 'effects-studio-slot-actions';
+        const addAction = (text, label, action) => {
+          const button = document.createElement('button');
+          button.type = 'button'; button.className = 'effects-studio-slot-action';
+          button.textContent = text; button.setAttribute('aria-label', label);
+          button.addEventListener('click', action);
+          actions.append(button);
+        };
+        addAction('Loop', `Loop ${item.name}`, () => playSavedEffect(item));
+        addAction('Edit', `Edit ${item.name}`, () => { setWorking(item, index); $('[data-step="effects"]').click(); });
+        addAction('JSON', `Export ${item.name} as JSON`, () => downloadEffect(item));
+        addAction('Delete', `Delete ${item.name}`, async (event) => {
+          const { holdToConfirm } = await import('./ui-motion.js');
+          const confirmed = await holdToConfirm({ trigger: event.currentTarget, title: 'Delete custom effect?', message: `Delete “${item.name}” from this browser?`, actionLabel: 'Hold to delete' });
+          if (!confirmed) return;
+          const next = saved.slice();
+          next[index] = null;
+          try { localStorage.setItem(STORAGE_KEY, JSON.stringify(next)); }
+          catch { tell('Could not delete this effect from browser storage.'); return; }
+          saved = next;
+          if (editingSlot === index) editingSlot = -1;
+          renderSlots();
+          tell(`Deleted “${item.name}”.`);
         });
-        slots.append(button);
-        continue;
+        card.append(title, actions); container.append(card);
       }
-      const card = document.createElement('div'), title = document.createElement('strong'), actions = document.createElement('div');
-      card.className = `effects-studio-slot-card${editingSlot === index ? ' selected' : ''}`;
-      title.className = 'effects-studio-slot-name'; title.textContent = item.name;
-      actions.className = 'effects-studio-slot-actions';
-      const loopButton = document.createElement('button');
-      loopButton.type = 'button'; loopButton.className = 'effects-studio-slot-action';
-      loopButton.textContent = 'Loop'; loopButton.setAttribute('aria-label', `Loop ${item.name}`);
-      loopButton.addEventListener('click', () => playSavedEffect(item));
-      const editButton = document.createElement('button');
-      editButton.type = 'button'; editButton.className = 'effects-studio-slot-action';
-      editButton.textContent = 'Edit'; editButton.setAttribute('aria-label', `Edit ${item.name}`);
-      editButton.addEventListener('click', () => {
-        setWorking(item, index);
-        $('[data-step="effects"]').click();
-      });
-      const exportButton = document.createElement('button');
-      exportButton.type = 'button'; exportButton.className = 'effects-studio-slot-action';
-      exportButton.textContent = 'JSON'; exportButton.setAttribute('aria-label', `Export ${item.name} as JSON`);
-      exportButton.addEventListener('click', () => downloadEffect(item));
-      actions.append(loopButton, editButton, exportButton);
-      card.append(title, actions); slots.append(card);
-    }
-    $('#effects-studio-slot-count').textContent = `${saved.filter(Boolean).length} / ${MAX_SLOTS}`;
+    };
+    renderList(slots);
+    renderList(homeSlots);
+    const count = `${saved.filter(Boolean).length} / ${MAX_SLOTS}`;
+    $('#effects-studio-slot-count').textContent = count;
+    $('#effects-studio-window-slot-count').textContent = count;
     emptyLibrary.classList.toggle('hidden', saved.some(Boolean));
+    homeEmptyLibrary.classList.toggle('hidden', saved.some(Boolean));
   };
+  const closeClipMenu = () => clipMenu.classList.add('hidden');
+  const showClipMenu = (event, clip) => {
+    selectedId = clip.id;
+    selectedGroup = clip.group;
+    renderProperties();
+    clipMenu.replaceChildren();
+    const addMenuAction = (label, action, disabled = false) => {
+      const button = document.createElement('button');
+      button.type = 'button'; button.setAttribute('role', 'menuitem'); button.dataset.action = action;
+      button.textContent = label; button.disabled = disabled;
+      clipMenu.append(button);
+    };
+    addMenuAction('Cut', 'cut');
+    addMenuAction('Copy', 'copy');
+    addMenuAction('Paste at playhead', 'paste', !clipboardClip);
+    addMenuAction('Delete clip', 'delete');
+    const divider = document.createElement('span');
+    divider.className = 'effects-clip-menu-divider';
+    clipMenu.append(divider);
+    for (const [effectId, effectName] of effects) {
+      const button = document.createElement('button');
+      button.type = 'button'; button.setAttribute('role', 'menuitem'); button.dataset.effect = effectId;
+      button.className = 'effects-clip-menu-replace'; button.textContent = `Replace with ${effectName}`;
+      clipMenu.append(button);
+    }
+    clipMenu.classList.remove('hidden');
+    const rect = clipMenu.getBoundingClientRect();
+    const left = Math.max(8, Math.min(event.clientX, innerWidth - rect.width - 8));
+    const top = Math.max(8, Math.min(event.clientY, innerHeight - rect.height - 8));
+    clipMenu.style.left = `${left}px`; clipMenu.style.top = `${top}px`;
+    clipMenu.style.setProperty('--menu-origin-x', `${Math.max(0, Math.min(rect.width, event.clientX - left))}px`);
+    clipMenu.style.setProperty('--menu-origin-y', `${Math.max(0, Math.min(rect.height, event.clientY - top))}px`);
+  };
+  const deleteClip = (clip) => {
+    if (!clip) return;
+    working.clips = working.clips.filter((item) => item.id !== clip.id);
+    selectedId = null;
+    renderTimeline(); renderProperties();
+  };
+  const pasteClip = () => {
+    if (!clipboardClip || working.clips.length >= MAX_CUES) return;
+    const at = Math.min(Number.MAX_SAFE_INTEGER - MIN_CLIP_MS, snap(previewTimeMs));
+    const duration = Math.max(MIN_CLIP_MS, clipboardClip.endAt - clipboardClip.at);
+    const group = hasSelectedGroup ? selectedGroup : clipboardClip.group;
+    const clip = { ...clone(clipboardClip), id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, at, endAt: at + duration, group };
+    working.durationMs = Math.max(working.durationMs, clip.endAt);
+    working.clips.push(clip);
+    selectedId = clip.id; selectedGroup = group; hasSelectedGroup = true;
+    renderTimeline(); renderProperties();
+  };
+  clipMenu.addEventListener('click', (event) => {
+    const button = event.target.closest('button');
+    if (!button) return;
+    const clip = clipById(selectedId);
+    if (button.dataset.effect && clip) {
+      clip.effect = button.dataset.effect;
+      clip.rate = Math.min(clip.rate, maxRateForEffect(clip.effect, defaults().enhancedProtection));
+      renderTimeline(); renderProperties();
+    } else if (button.dataset.action === 'copy' && clip) clipboardClip = clone(clip);
+    else if (button.dataset.action === 'cut' && clip) { clipboardClip = clone(clip); deleteClip(clip); }
+    else if (button.dataset.action === 'delete' && clip) deleteClip(clip);
+    else if (button.dataset.action === 'paste') pasteClip();
+    closeClipMenu();
+    timeline.focus({ preventScroll: true });
+  });
+  document.addEventListener('pointerdown', (event) => { if (!clipMenu.contains(event.target)) closeClipMenu(); });
+  document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeClipMenu(); });
   const mountEffectLibrary = (step) => {
     const docked = step === 'effects';
     const target = docked ? libraryDock : libraryHome;
@@ -297,14 +430,15 @@ export function initializeEffectsStudio({ effects, getSections, getDefaults, onA
   };
   const scoreGeometry = () => {
     const durationMs = Math.max(1000, working.durationMs);
-    const width = Math.min(800_000, Math.max(540, durationMs / 1000 * 9));
+    const width = Math.min(800_000, Math.max(540, durationMs / 1000 * 24 * zoom));
     return { width, pxPerMs: width / durationMs };
   };
   const renderTimeline = () => {
     previewTimeMs = Math.min(previewTimeMs, working.durationMs);
     const geometry = scoreGeometry();
     timeline.style.setProperty('--score-width', `${geometry.width}px`);
-    timeline.style.setProperty('--grid-step', `${Math.max(1, geometry.width / 4)}px`);
+    timeline.style.setProperty('--grid-step', `${Math.max(1, geometry.pxPerMs * SNAP_MS)}px`);
+    $('#effects-studio-zoom-value').textContent = `${zoom.toFixed(zoom < 1 ? 1 : 0)}×`;
     $('#effects-timeline-end-label').textContent = formatTimecode(working.durationMs);
 
     ruler.replaceChildren();
@@ -316,10 +450,11 @@ export function initializeEffectsStudio({ effects, getSections, getDefaults, onA
     const endHandle = document.createElement('button');
     endHandle.type = 'button'; endHandle.className = 'effects-score-end-handle'; endHandle.dataset.dragKind = 'score-end';
     endHandle.setAttribute('aria-label', `Drag score end, currently ${formatTimecode(working.durationMs)}`);
-    for (let index = 0; index <= 4; index++) {
+    const interval = working.durationMs <= 15_000 ? 1_000 : working.durationMs <= 60_000 ? 5_000 : working.durationMs <= 300_000 ? 15_000 : 60_000;
+    for (let at = 0; at <= working.durationMs; at += interval) {
       const tick = document.createElement('span'); tick.className = 'effects-ruler-tick';
-      tick.style.left = `${geometry.width * index / 4}px`;
-      tick.textContent = formatTimecode(working.durationMs * index / 4);
+      tick.style.left = `${at * geometry.pxPerMs}px`;
+      tick.textContent = formatTimecode(at);
       rulerTrack.append(tick);
     }
     rulerTrack.append(playheadMarker, endHandle); ruler.append(gutter, rulerTrack);
@@ -330,7 +465,10 @@ export function initializeEffectsStudio({ effects, getSections, getDefaults, onA
     for (const laneInfo of lanes) {
       const row = document.createElement('div'), label = document.createElement('div'), lane = document.createElement('div');
       row.className = 'effects-track';
-      label.className = 'effects-track-label'; label.textContent = laneInfo.name;
+      label.className = 'effects-track-label';
+      const labelText = document.createElement('span');
+      labelText.textContent = laneInfo.name;
+      label.append(labelText);
       lane.className = 'effects-track-lane'; lane.dataset.group = laneInfo.index === null ? 'all' : String(laneInfo.index);
       for (const clip of working.clips.filter((item) => item.group === laneInfo.index)) {
         const definition = effects.find(([id]) => id === clip.effect);
@@ -353,18 +491,63 @@ export function initializeEffectsStudio({ effects, getSections, getDefaults, onA
     renderPlayhead();
     renderPreview();
   };
+  const updatePropertyPreview = () => {
+    const clip = clipById(selectedId);
+    if (!clip) {
+      clearInterval(propertyPreviewTimer);
+      propertyPreviewTimer = 0;
+      propertyPreviewClipId = null;
+      $('#effects-studio-property-swatch').style.backgroundColor = 'transparent';
+      $('#effects-studio-property-preview-meta').textContent = 'Select a clip to edit its properties.';
+      return;
+    }
+    if (propertyPreviewClipId !== clip.id) {
+      propertyPreviewClipId = clip.id;
+      propertyPreviewGovernor = createTorchGovernor();
+    }
+    const durationMs = Math.max(1000, clip.endAt - clip.at);
+    const time = performance.now() % durationMs;
+    const plan = { durationMs, loop: true, clips: [{ at: 0, endAt: durationMs, effect: clip.effect, rate: clip.rate, screenColor: clip.screenColor, accentColor: clip.accentColor, group: null, output: clip.output || 'screen' }] };
+    const state = showStateAt({ status: 'running', startedAt: 0, torchEnabled: true, enhancedProtection: defaults().enhancedProtection, screenMode: false, showPlan: plan }, time);
+    const screenOn = clip.output !== 'torch' && sampleScreen(state, time, 1237);
+    const torchOn = clip.output === 'torch' && propertyPreviewGovernor(sampleTorch(state, time, 1237), performance.now(), defaults().enhancedProtection);
+    const swatch = $('#effects-studio-property-swatch');
+    swatch.style.backgroundColor = screenOn ? state.screenColor : torchOn ? '#fff' : 'transparent';
+    $('#effects-studio-property-preview-meta').textContent = `${clip.output === 'torch' ? 'Flashlight' : 'Screen'} · looping preview`;
+  };
   const renderProperties = () => {
     const fields = $('#effects-studio-property-fields'), empty = $('#effects-studio-empty'), clip = clipById(selectedId);
     fields.classList.toggle('hidden', !clip); empty.classList.toggle('hidden', !!clip);
-    if (!clip) return;
+    if (!clip) {
+      $('#effects-studio-property-preview-name').textContent = 'No clip selected';
+      $('#effects-studio-property-preview-meta').textContent = 'Select a clip to edit its properties.';
+      $('#effects-studio-property-swatch').style.backgroundColor = 'transparent';
+      updatePropertyPreview();
+      return;
+    }
     const effectSelect = $('#effects-studio-property-effect');
     effectSelect.replaceChildren(...effects.map(([id, name]) => new Option(name, id)));
     effectSelect.value = clip.effect;
+    const effectName = effects.find(([id]) => id === clip.effect)?.[1] || clip.effect;
+    $('#effects-studio-property-preview-name').textContent = effectName;
+    $('#effects-studio-property-preview-meta').textContent = `${formatTimecode(clip.at)}–${formatTimecode(clip.endAt)} · ${clip.output === 'torch' ? 'Flashlight' : 'Screen'}`;
+    $('#effects-studio-property-swatch').style.backgroundColor = clip.screenColor;
+    $('#effects-studio-property-output').value = clip.output || 'screen';
+    $('#effects-studio-property-color').value = clip.screenColor;
+    const paletteSelect = $('#effects-studio-property-palette');
+    const palettes = Array.isArray(getPalettes()) ? getPalettes() : [];
+    paletteSelect.replaceChildren(new Option('Custom color', 'custom'), ...palettes.map((palette) => new Option(palette.name, palette.id)));
+    const matchingPalette = palettes.find((palette) => palette.colors?.[0]?.toLowerCase() === clip.screenColor && (palette.colors?.[1] || palette.colors?.[0])?.toLowerCase() === clip.accentColor);
+    paletteSelect.value = matchingPalette?.id || 'custom';
     $('#effects-studio-property-time').value = formatTimecode(clip.at);
     $('#effects-studio-property-end-time').value = formatTimecode(clip.endAt);
-    $('#effects-studio-property-rate').value = String(clip.rate);
+    const cycleInterval = clip.rate > 0 ? Math.round(1000 / clip.rate) : 0;
+    $('#effects-studio-property-rate').value = String(cycleInterval);
+    $('#effects-studio-property-rate-value').textContent = cycleInterval ? `${cycleInterval} ms · ${(cycleInterval / 1000).toFixed(2)} s` : 'Steady';
     updateSections();
     $('#effects-studio-property-section').value = clip.group === null ? 'all' : String(clip.group);
+    updatePropertyPreview();
+    if (!propertyPreviewTimer) propertyPreviewTimer = setInterval(updatePropertyPreview, 80);
   };
   const addClip = (effect, atMs, group) => {
     if (working.clips.length >= MAX_CUES) { tell(`A score can contain up to ${MAX_CUES} clips.`); return; }
@@ -373,31 +556,38 @@ export function initializeEffectsStudio({ effects, getSections, getDefaults, onA
     const clip = createClip(effect, at, DEFAULT_CLIP_MS, group, defaults());
     working.durationMs = Math.max(working.durationMs, endAt);
     working.clips.push(clip);
-    selectedId = clip.id;
+    selectedId = clip.id; selectedGroup = group; hasSelectedGroup = true;
     renderTimeline(); renderProperties();
   };
   const nextClipStart = () => working.clips.reduce((end, clip) => Math.max(end, clip.endAt), 0);
-  document.addEventListener('lightsync:add-effect-clip', (event) => addClip(event.detail?.effect, nextClipStart(), null));
+  document.addEventListener('lightsync:add-effect-clip', (event) => addClip(event.detail?.effect, nextClipStart(), hasSelectedGroup ? selectedGroup : null));
   const dropAt = (event) => {
     event.preventDefault();
     const lane = event.target.closest('.effects-track-lane');
     if (!lane) return;
     const geometry = scoreGeometry(), rect = lane.getBoundingClientRect();
     const at = snap(Math.max(0, (event.clientX - rect.left) / geometry.pxPerMs));
-    addClip(event.dataTransfer.getData('text/lightsync-effect'), at, lane.dataset.group === 'all' ? null : Number(lane.dataset.group));
+    const group = lane.dataset.group === 'all' ? null : Number(lane.dataset.group);
+    selectedGroup = group; hasSelectedGroup = true;
+    addClip(event.dataTransfer.getData('text/lightsync-effect'), at, group);
   };
   const beginPointerDrag = (event) => {
+    if (event.button !== 0) return;
     const handle = event.target.closest('[data-drag-kind]');
     const clipNode = event.target.closest('[data-clip-id]');
     const rulerTrackNode = event.target.closest('.effects-ruler-track');
-    if (!handle && !clipNode && !rulerTrackNode) return;
+    const laneNode = event.target.closest('.effects-track-lane');
+    if (!handle && !clipNode && !rulerTrackNode && !laneNode) return;
     event.preventDefault();
-    if (!handle && !clipNode && rulerTrackNode) {
-      const rect = rulerTrackNode.getBoundingClientRect();
+    if (!handle && !clipNode && (rulerTrackNode || laneNode)) {
+      const rect = (rulerTrackNode || laneNode).getBoundingClientRect();
+      if (laneNode) { selectedGroup = laneNode.dataset.group === 'all' ? null : Number(laneNode.dataset.group); hasSelectedGroup = true; }
       updatePreviewTime((event.clientX - rect.left) / scoreGeometry().pxPerMs, true);
     }
     if (clipNode) {
       selectedId = clipNode.dataset.clipId;
+      selectedGroup = clipById(selectedId)?.group ?? null;
+      hasSelectedGroup = true;
       renderProperties();
     }
     const clip = clipNode ? clipById(clipNode.dataset.clipId) : null;
@@ -409,6 +599,7 @@ export function initializeEffectsStudio({ effects, getSections, getDefaults, onA
       startAt: clip?.at ?? 0,
       startEndAt: clip?.endAt ?? working.durationMs,
       startDuration: working.durationMs,
+      startGroup: clip?.group ?? null,
       pxPerMs: scoreGeometry().pxPerMs,
     };
   };
@@ -439,8 +630,17 @@ export function initializeEffectsStudio({ effects, getSections, getDefaults, onA
     }
     renderTimeline();
   };
-  const finishPointerDrag = () => {
+  const finishPointerDrag = (event) => {
     if (!pointerDrag) return;
+    if (pointerDrag.kind === 'move' && pointerDrag.clipId) {
+      const lane = document.elementFromPoint(event.clientX, event.clientY)?.closest('.effects-track-lane');
+      const clip = clipById(pointerDrag.clipId);
+      if (lane && clip) {
+        clip.group = lane.dataset.group === 'all' ? null : Number(lane.dataset.group);
+        selectedGroup = clip.group;
+        hasSelectedGroup = true;
+      }
+    }
     pointerDrag = null;
     renderTimeline(); renderProperties();
   };
@@ -474,25 +674,50 @@ export function initializeEffectsStudio({ effects, getSections, getDefaults, onA
     setWorking({ name: '', durationMs: DEFAULT_SCORE_MS, clips: [] }, emptySlot);
   });
   $('#effects-studio-name').addEventListener('input', (event) => {
-    if (editingSlot >= 0) {
-      const label = slots.children[editingSlot];
+    working.name = event.target.value.slice(0, 32);
+    if (editingSlot >= 0) for (const list of [slots, homeSlots]) {
+      const label = list.children[editingSlot]?.querySelector('.effects-studio-slot-name');
       if (label) label.textContent = event.target.value || `Slot ${editingSlot + 1}`;
     }
   });
   $('#effects-studio-property-effect').addEventListener('change', (event) => {
     const clip = clipById(selectedId);
-    if (clip) { clip.effect = event.target.value; renderTimeline(); }
+    if (clip) { clip.effect = event.target.value; renderTimeline(); renderProperties(); }
+  });
+  $('#effects-studio-property-output').addEventListener('change', (event) => {
+    const clip = clipById(selectedId);
+    if (clip) { clip.output = event.target.value; renderTimeline(); renderProperties(); }
+  });
+  $('#effects-studio-property-palette').addEventListener('change', (event) => {
+    const clip = clipById(selectedId), palette = getPalettes().find((item) => item.id === event.target.value);
+    if (!clip || !palette || !Array.isArray(palette.colors) || !palette.colors.length) return;
+    clip.screenColor = palette.colors[0].toLowerCase();
+    clip.accentColor = (palette.colors[1] || palette.colors[0]).toLowerCase();
+    renderTimeline(); renderProperties();
+  });
+  $('#effects-studio-property-color').addEventListener('input', (event) => {
+    const clip = clipById(selectedId);
+    if (clip && /^#[\da-f]{6}$/i.test(event.target.value)) {
+      clip.screenColor = event.target.value.toLowerCase();
+      $('#effects-studio-property-palette').value = 'custom';
+      renderTimeline(); renderPreview(); renderProperties();
+    }
   });
   $('#effects-studio-property-time').addEventListener('change', (event) => changeClipTime('start', event.target));
   $('#effects-studio-property-end-time').addEventListener('change', (event) => changeClipTime('end', event.target));
   $('#effects-studio-property-rate').addEventListener('change', (event) => {
-    const clip = clipById(selectedId), value = Number(event.target.value);
-    if (clip && Number.isFinite(value)) clip.rate = Math.max(0, Math.min(3, value));
+    const clip = clipById(selectedId), interval = Number(event.target.value);
+    if (clip && Number.isFinite(interval) && interval >= 0) {
+      const desiredRate = interval === 0 ? 0 : 1000 / Math.max(333, interval);
+      const maximum = maxRateForEffect(clip.effect, defaults().enhancedProtection);
+      clip.rate = Math.max(0, Math.min(3, maximum, desiredRate));
+    }
+    renderTimeline();
     renderProperties();
   });
   $('#effects-studio-property-section').addEventListener('change', (event) => {
     const clip = clipById(selectedId);
-    if (clip) { clip.group = event.target.value === 'all' ? null : Number(event.target.value); renderTimeline(); }
+    if (clip) { clip.group = event.target.value === 'all' ? null : Number(event.target.value); selectedGroup = clip.group; hasSelectedGroup = true; renderTimeline(); renderProperties(); }
   });
   $('#effects-studio-remove-cue').addEventListener('click', () => {
     const index = working.clips.findIndex((clip) => clip.id === selectedId);
@@ -535,21 +760,59 @@ export function initializeEffectsStudio({ effects, getSections, getDefaults, onA
   window.addEventListener('pointermove', movePointerDrag);
   window.addEventListener('pointerup', finishPointerDrag);
   window.addEventListener('pointercancel', finishPointerDrag);
+  const setZoom = (next, anchorX = timeline.clientWidth / 2) => {
+    const oldGeometry = scoreGeometry(), contentX = timeline.scrollLeft + anchorX - 120;
+    const timeAtAnchor = contentX / oldGeometry.pxPerMs;
+    zoom = Math.max(.25, Math.min(8, next));
+    renderTimeline();
+    timeline.scrollLeft = Math.max(0, timeAtAnchor * scoreGeometry().pxPerMs + 120 - anchorX);
+  };
+  $('#effects-studio-zoom-in').addEventListener('click', () => setZoom(zoom * 1.25));
+  $('#effects-studio-zoom-out').addEventListener('click', () => setZoom(zoom / 1.25));
+  $('#effects-studio-zoom-fit').addEventListener('click', () => setZoom(Math.max(.25, Math.min(8, (timeline.clientWidth - 150) / (working.durationMs / 1000 * 24))), 120));
+  timeline.addEventListener('wheel', (event) => {
+    if (event.shiftKey) { event.preventDefault(); timeline.scrollLeft += event.deltaY || event.deltaX; }
+    else if (event.altKey) { event.preventDefault(); timeline.scrollTop += event.deltaY || event.deltaX; }
+    else if (event.ctrlKey || event.metaKey) { event.preventDefault(); setZoom(zoom * (event.deltaY < 0 ? 1.1 : 1 / 1.1), event.clientX - timeline.getBoundingClientRect().left); }
+  }, { passive: false });
+  timeline.addEventListener('contextmenu', (event) => {
+    const clipNode = event.target.closest('[data-clip-id]');
+    const clip = clipNode && clipById(clipNode.dataset.clipId);
+    if (!clip) return;
+    event.preventDefault();
+    showClipMenu(event, clip);
+  });
   timeline.addEventListener('keydown', (event) => {
     const clipNode = event.target.closest('[data-clip-id]');
-    const clip = clipNode ? clipById(clipNode.dataset.clipId) : null;
+    if (clipNode) { selectedId = clipNode.dataset.clipId; selectedGroup = clipById(selectedId)?.group ?? null; hasSelectedGroup = true; }
+    const clip = clipById(selectedId), key = event.key.toLowerCase(), modifier = event.ctrlKey || event.metaKey;
+    if (!modifier && key === 'r' && clip) {
+      event.preventDefault();
+      const rect = timeline.querySelector(`[data-clip-id="${CSS.escape(clip.id)}"]`)?.getBoundingClientRect();
+      if (rect) showClipMenu({ clientX: rect.left, clientY: rect.bottom }, clip);
+      return;
+    }
+    if (modifier && ['c', 'x', 'v', 'd'].includes(key)) {
+      event.preventDefault();
+      if (key === 'c' && clip) clipboardClip = clone(clip);
+      else if (key === 'x' && clip) { clipboardClip = clone(clip); deleteClip(clip); }
+      else if (key === 'v') pasteClip();
+      else if (key === 'd' && clip) {
+        clipboardClip = clone(clip); updatePreviewTime(clip.endAt, true); pasteClip();
+      }
+      timeline.focus({ preventScroll: true });
+      return;
+    }
     if (!clip || !['ArrowLeft', 'ArrowRight', 'Delete', 'Backspace'].includes(event.key)) return;
     event.preventDefault();
-    if (event.key === 'Delete' || event.key === 'Backspace') {
-      working.clips = working.clips.filter((item) => item.id !== clip.id);
-      selectedId = null;
-    } else {
+    if (event.key === 'Delete' || event.key === 'Backspace') deleteClip(clip);
+    else {
       const delta = event.key === 'ArrowLeft' ? -SNAP_MS * (event.shiftKey ? 10 : 1) : SNAP_MS * (event.shiftKey ? 10 : 1);
       const duration = clip.endAt - clip.at;
       clip.at = Math.max(0, snap(clip.at + delta)); clip.endAt = clip.at + duration;
       working.durationMs = Math.max(working.durationMs, clip.endAt);
+      renderTimeline(); renderProperties();
     }
-    renderTimeline(); renderProperties();
   });
   renderSlots(); mountEffectLibrary(document.querySelector('[data-step].selected')?.dataset.step || 'show'); updateSections(); renderTimeline(); renderProperties();
   const sectionSource = $('#effect-target');

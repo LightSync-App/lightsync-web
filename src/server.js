@@ -616,7 +616,7 @@ app.get('/join/:id', async (req, reply) => {
   return reply.type('text/html; charset=utf-8').send(await fs.readFile(path.join(publicDir, 'audience.html')));
 });
 app.get('/assets/:file', async (req, reply) => {
-  const allowed = new Set(['home.js', 'login.js', 'auth-session.js', 'operator.js', 'operator-diagnostics.js', 'operator-connection.js', 'reconnect-policy.js', 'audience.js', 'audience-immersive.js', 'audience-theme.css', 'controller-workspace.js', 'show-planner.js', 'music-playlist.js', 'keyframe-editor.js', 'custom-color-picker.js', 'effects-studio.js', 'lucide.js', 'safety.js', 'section-name.js', 'torch-actuator.js', 'audience-state-gate.js', 'clock-sync.js', 'live-audio-analysis.js', 'live-audio-capture.js', 'live-audio-worklet.js', 'styles.css', 'offset-wheel.html', 'offset-wheel.css', 'offset-wheel.js', 'preview-qr.svg', 'host-intro-bootstrap.js']);
+  const allowed = new Set(['home.js', 'login.js', 'auth-session.js', 'operator.js', 'operator-diagnostics.js', 'operator-connection.js', 'reconnect-policy.js', 'audience.js', 'audience-immersive.js', 'audience-theme.css', 'controller-workspace.js', 'show-planner.js', 'music-playlist.js', 'keyframe-editor.js', 'custom-color-picker.js', 'effects-studio.js', 'lucide.js', 'ui-motion.js', 'safety.js', 'section-name.js', 'torch-actuator.js', 'audience-state-gate.js', 'clock-sync.js', 'live-audio-analysis.js', 'live-audio-capture.js', 'live-audio-worklet.js', 'styles.css', 'offset-wheel.html', 'offset-wheel.css', 'offset-wheel.js', 'preview-qr.svg', 'host-intro-bootstrap.js']);
   if (!allowed.has(req.params.file)) return reply.code(404).send({ error: 'Not found' });
   const isVersionedAsset = typeof req.query.v === 'string' && /^[A-Za-z0-9._-]{1,80}$/.test(req.query.v);
   reply.header('Cache-Control', isVersionedAsset ? 'public, max-age=31536000, immutable' : 'no-store');
@@ -813,7 +813,7 @@ wss.on('connection', (ws) => {
         const reconnectClaims = verifyToken(message.reconnectToken);
         const validReconnect = reconnectClaims?.role === 'audience' && reconnectClaims.room === room.id && reconnectClaims.instance === room.instance && typeof reconnectClaims.session === 'string';
       const confirmed = validReconnect;
-        if (confirmed) { ws.confirmed = true; ws.reconnectToken = message.reconnectToken; ws.audienceIndex = room.audienceIndex++; ws.groupIndex = Number.isSafeInteger(reconnectClaims.groupIndex) ? reconnectClaims.groupIndex : null; room.audience.add(ws); }
+        if (confirmed) { ws.confirmed = true; ws.reconnectToken = message.reconnectToken; ws.audienceSessionId = reconnectClaims.session; ws.audienceIndex = room.audienceIndex++; ws.groupIndex = Number.isSafeInteger(reconnectClaims.groupIndex) ? reconnectClaims.groupIndex : null; room.audience.add(ws); }
         else { ws.confirmed = false; room.waiting.add(ws); }
       }
       // A welcome snapshot can contain changed audience counts even when no
@@ -857,6 +857,19 @@ wss.on('connection', (ws) => {
       publishLiveAudio(ws.room, message);
       return;
     }
+    if (message.type === 'set-group') {
+      if (ws.role !== 'audience' || Object.keys(message).length !== 2 || !Number.isSafeInteger(message.groupIndex)
+        || message.groupIndex < 0 || message.groupIndex >= ws.room.groups.length) return ws.close(1008, 'Invalid section update');
+      if (!ws.confirmed || !ws.room.audience.has(ws)) return send(ws, { type: 'error', message: 'Join the show before changing your section' });
+      if (message.groupIndex === ws.groupIndex) return send(ws, { type: 'group-updated', groupIndex: ws.groupIndex, reconnectToken: ws.reconnectToken });
+      if (now - (ws.lastGroupUpdateAt || 0) < 1000) return send(ws, { type: 'error', message: 'Please wait before changing sections again' });
+      ws.lastGroupUpdateAt = now;
+      ws.groupIndex = message.groupIndex;
+      ws.reconnectToken = issueToken({ role: 'audience', room: ws.room.id, instance: ws.room.instance, session: ws.audienceSessionId, groupIndex: ws.groupIndex }, Math.max(1, ws.room.expiresAt - Date.now()));
+      publish(ws.room);
+      send(ws, { type: 'group-updated', groupIndex: ws.groupIndex, reconnectToken: ws.reconnectToken });
+      return;
+    }
     if (Object.keys(message).some((key) => !['type', 'testId', 'command', 'commandId', 'effect', 'rate', 'value', 'enabled', 'acknowledgedRisk', 'screenColor', 'accentColor', 'text', 'plan', 'groups', 'groupIndex'].includes(key))) return ws.close(1008, 'Unexpected message field');
     if (ws.role === 'audience' && message.type === 'confirm-sync') {
       const hasTestId = Object.hasOwn(message, 'testId');
@@ -865,7 +878,8 @@ wss.on('connection', (ws) => {
       if (hasTestId && (!ws.room.syncTest.active || message.testId !== ws.room.syncTest.testId)) return send(ws, { type: 'error', message: 'Wait for the controller to start the sync test before confirming' });
       if (ws.room.groups.length && message.groupIndex === undefined) return send(ws, { type: 'error', message: 'Choose an audience section before confirming sync' });
       ws.room.waiting.delete(ws); ws.room.audience.add(ws); ws.confirmed = true; ws.audienceIndex = ws.room.audienceIndex++; ws.groupIndex = message.groupIndex ?? null;
-      ws.reconnectToken = issueToken({ role: 'audience', room: ws.room.id, instance: ws.room.instance, session: crypto.randomUUID(), ...(ws.groupIndex === null ? {} : { groupIndex: ws.groupIndex }) }, Math.max(1, ws.room.expiresAt - Date.now()));
+      ws.audienceSessionId = crypto.randomUUID();
+      ws.reconnectToken = issueToken({ role: 'audience', room: ws.room.id, instance: ws.room.instance, session: ws.audienceSessionId, ...(ws.groupIndex === null ? {} : { groupIndex: ws.groupIndex }) }, Math.max(1, ws.room.expiresAt - Date.now()));
       if (ws.room.waiting.size === 0) ws.room.syncTest = { ...ws.room.syncTest, active: false, completed: true };
       ws.room.sequence++;
       send(ws, { type: 'joined', reconnectToken: ws.reconnectToken, groupIndex: ws.groupIndex ?? null, state: roomState(ws.room, ws.groupIndex ?? null, null, false, true) });

@@ -1,4 +1,5 @@
 import { lucide } from './lucide.js';
+import { setButtonProgress } from './ui-motion.js';
 
 const form = document.querySelector('#join-form');
 const input = document.querySelector('#join-code');
@@ -134,8 +135,10 @@ form.addEventListener('submit', async (event) => {
   if (!/^\d{6}$/.test(code)) { error.textContent = 'Enter all six digits.'; return; }
   checkingShowCode = true;
   joinButton.disabled = true;
+  setButtonProgress(joinButton, true);
   form.setAttribute('aria-busy', 'true');
   error.textContent = 'Checking code';
+  let success = false;
   try {
     const response = await fetch(`/api/rooms/${encodeURIComponent(code)}`, { cache: 'no-store' });
     if (!response.ok) {
@@ -147,12 +150,14 @@ form.addEventListener('submit', async (event) => {
       error.textContent = unavailableCodeMessage;
       return;
     }
+    success = true;
     location.assign(`/join/${code}`);
   } catch {
     error.textContent = 'Could not check the code right now. Try again.';
   } finally {
     checkingShowCode = false;
     joinButton.disabled = false;
+    setButtonProgress(joinButton, false, success);
     form.removeAttribute('aria-busy');
   }
 });
