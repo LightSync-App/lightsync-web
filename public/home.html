@@ -10,7 +10,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@100..900&amp;family=Geist+Mono:wght@100..900&amp;family=Inter:wght@800&amp;display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/assets/styles.css?v=universal-sticky-headers-1">
+  <link rel="stylesheet" href="/assets/styles.css?v=ui-motion-4">
 </head>
 <body class="home-page" data-theme="dark">
   <div class="home-shell">
@@ -59,7 +59,7 @@
           </button>
           <button class="hero-point" type="button" data-effect="sweep">
             <span class="hero-point-title">Easy to join</span>
-            <span class="hero-point-detail">Guests enter a six-digit code, sync, and join the show.</span>
+            <span class="hero-point-detail">Guests enter a six-digit code and join as their phones align automatically.</span>
           </button>
           <a class="hero-point" href="https://github.com/sonoma-unreal/crowdsync-alpha" target="_blank" rel="noopener noreferrer" data-effect="comet">
             <span class="hero-point-title">Open source on GitHub <span class="hero-point-arrow" aria-hidden="true">↗</span></span>
@@ -69,13 +69,13 @@
       </section>
 
       <section id="join-show" class="home-join-row" aria-labelledby="join-title">
-        <div class="join-copy"><span class="join-index">01 / AUDIENCE</span><div><h2 id="join-title">Already have a code?</h2><p>Enter the six digits from your controller. You’ll sync before joining the live show.</p></div></div>
+        <div class="join-copy"><span class="join-index">01 / AUDIENCE</span><div><h2 id="join-title">Already have a code?</h2><p>Enter the six digits from your controller. LightSync aligns your phone in the background as you join.</p></div></div>
         <form id="join-form" class="join-form"><label class="visually-hidden" for="join-code">Six-digit show code</label><input id="join-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" pattern="[0-9]{6}" placeholder="000000" required aria-describedby="home-error"><button class="home-join-action" type="submit">Join room <span aria-hidden="true">→</span></button><span id="home-error" class="home-error" role="status" aria-live="polite"></span></form>
       </section>
 
       <section id="how-it-works" class="home-features" aria-label="How it works">
         <article><span>01</span><h3>Make the room</h3><p>Pick effects and colors, then share your six-digit code.</p></article>
-        <article><span>02</span><h3>Find the beat</h3><p>Guests line up with the controller in a simple sync check.</p></article>
+        <article><span>02</span><h3>Find the beat</h3><p>Phones align to the controller automatically as guests join.</p></article>
         <article><span>03</span><h3>Light it together</h3><p>Every phone follows the same show clock and light cues.</p></article>
       </section>
     </main>
@@ -83,6 +83,6 @@
     <footer class="home-footer"><span>LIGHTSYNC / LIVE LIGHT SYSTEM</span><nav class="legal-links" aria-label="Legal"><a href="/privacy">Privacy</a><a href="/terms">Terms</a></nav><span>ACCESSIBILITY PROTECTION ON BY DEFAULT</span></footer>
   </div>
 
-  <script type="module" src="/assets/home.js?v=lightsync-brand-refresh-1"></script>
+  <script type="module" src="/assets/home.js?v=home-ui-motion-1"></script>
 </body>
 </html>

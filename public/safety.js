@@ -127,17 +127,18 @@ export function normalizeShowPlan(plan, enhancedProtection = true) {
     if (plan.clips.length < 1 || plan.clips.length > MAX_EFFECT_CLIPS) return { ok: false, error: `An effect score must contain between 1 and ${MAX_EFFECT_CLIPS} clips` };
     const clips = [];
     for (const clip of plan.clips) {
-      if (!clip || Object.getPrototypeOf(clip) !== Object.prototype || Object.keys(clip).some((key) => !['at', 'endAt', 'effect', 'rate', 'screenColor', 'accentColor', 'group'].includes(key)) ||
+    if (!clip || Object.getPrototypeOf(clip) !== Object.prototype || Object.keys(clip).some((key) => !['at', 'endAt', 'effect', 'rate', 'screenColor', 'accentColor', 'group', 'output'].includes(key)) ||
           !Number.isSafeInteger(clip.at) || clip.at < 0 || !Number.isSafeInteger(clip.endAt) || clip.endAt <= clip.at || clip.endAt > plan.durationMs ||
           typeof clip.effect !== 'string' || !Object.hasOwn(TORCH_EFFECTS, clip.effect) ||
           typeof clip.rate !== 'number' || !Number.isFinite(clip.rate) || clip.rate < 0 || clip.rate > 3 ||
           typeof clip.screenColor !== 'string' || !/^#[\da-f]{6}$/i.test(clip.screenColor) ||
           typeof clip.accentColor !== 'string' || !/^#[\da-f]{6}$/i.test(clip.accentColor) ||
+        (clip.output !== undefined && clip.output !== 'screen' && clip.output !== 'torch') ||
           (clip.group !== undefined && clip.group !== null && (!Number.isSafeInteger(clip.group) || clip.group < 0 || clip.group >= 6))) {
         return { ok: false, error: 'An effect clip contains an unsupported effect or value' };
       }
       const normalized = normalizeTorchSettings(clip.effect, clip.rate, enhancedProtection);
-      clips.push({ at: clip.at, endAt: clip.endAt, effect: normalized.effect, rate: normalized.rate, screenColor: clip.screenColor.toLowerCase(), accentColor: clip.accentColor.toLowerCase(), group: clip.group ?? null });
+    clips.push({ at: clip.at, endAt: clip.endAt, effect: normalized.effect, rate: normalized.rate, screenColor: clip.screenColor.toLowerCase(), accentColor: clip.accentColor.toLowerCase(), group: clip.group ?? null, ...(clip.output === undefined ? {} : { output: clip.output }) });
     }
     clips.sort((a, b) => a.at - b.at || a.endAt - b.endAt);
     return { ok: true, plan: { durationMs: plan.durationMs, clips, ...(plan.loop ? { loop: true } : {}), ...(plan.anchorMs === undefined ? {} : { anchorMs: plan.anchorMs }) } };
@@ -258,7 +259,7 @@ export function sampleTorch(state, serverTimeMs, audienceSeed = 0, audienceIndex
   if (!state || state.status !== 'running' || !state.torchEnabled) return false;
   if (Array.isArray(state.activeCues)) {
     const anchorMs = state.showPlan?.anchorMs || 0;
-    return state.activeCues.some((cue) => sampleTorch({
+    return state.activeCues.filter((cue) => cue.output !== 'screen').some((cue) => sampleTorch({
       ...state,
       activeCues: undefined,
       showPlan: undefined,
@@ -281,6 +282,7 @@ export function sampleTorch(state, serverTimeMs, audienceSeed = 0, audienceIndex
         const spread = hash01((audienceSeed | 0) ^ (state.beatIndex | 0)) * 150;
         return elapsed >= spread && elapsed < spread + 65;
       }
+
       case 'sparkle': case 'rapidSparkle': {
         const spread = hash01((audienceSeed | 0) ^ (state.beatIndex | 0)) * 150;
         return elapsed >= spread && elapsed < spread + 60;
@@ -340,6 +342,12 @@ export function sampleTorch(state, serverTimeMs, audienceSeed = 0, audienceIndex
     case 'crescendo': return basePhase < 0.58;
     default: return false;
   }
+}
+
+export function sampleScreen(state, serverTimeMs, audienceSeed = 0, audienceIndex = 0, audienceTotal = 1) {
+  if (!Array.isArray(state?.activeCues)) return sampleTorch(state, serverTimeMs, audienceSeed, audienceIndex, audienceTotal);
+  const activeCues = state.activeCues.map(({ output: _output, ...cue }) => cue);
+  return sampleTorch({ ...state, activeCues }, serverTimeMs, audienceSeed, audienceIndex, audienceTotal);
 }
 
 // Device-side backstop: at most three rising edges in any rolling second,

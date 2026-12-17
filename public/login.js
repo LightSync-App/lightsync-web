@@ -1,6 +1,7 @@
 import { createLightSyncAuthClient } from './managed-auth.js';
 import { readVerifiedAuth, verifyEmailOtp } from './auth-session.js';
 import { lucide } from './lucide.js';
+import { setButtonProgress } from './ui-motion.js';
 
 const $=(selector)=>document.querySelector(selector);
 let authClient=null,authMode='signin',verificationEmail='',initialNotice='',navigatingToHost=false;
@@ -146,6 +147,8 @@ async function submitAccountAuth(event){
   event.preventDefault();
   const submit=$('#auth-submit'),message=$('#auth-message'),email=$('#auth-email').value.trim(),password=$('#auth-password').value,name=$('#auth-name').value.trim();
   submit.disabled=true;
+  setButtonProgress(submit,true);
+  let success=false;
   message.textContent=authMode==='signup'?'Creating your account…':'Signing you in…';
   try{
     const client=await requireAuthClient();
@@ -153,6 +156,7 @@ async function submitAccountAuth(event){
       ?await client.signUp.email({email,password,name})
       :await client.signIn.email({email,password});
     if(result.error)throw result.error;
+    success=true;
     if(authMode==='signup'&&result.data?.user?.emailVerified!==true){
       showVerification(email);
       $('#email-verification-code').focus();
@@ -164,46 +168,58 @@ async function submitAccountAuth(event){
       message.textContent='Your account is ready. Sign in to continue.';
     }
   }catch(error){
+    success=false;
     message.textContent=authFailureMessage(error,'Could not complete sign-in. Check your details and try again.');
   }finally{
     submit.disabled=false;
+    setButtonProgress(submit,false,success);
   }
 }
 async function submitEmailVerification(event){
   event.preventDefault();
   const submit=$('#verify-email-submit'),message=$('#auth-message'),email=verificationEmail||$('#auth-email').value.trim(),otp=$('#email-verification-code').value.trim();
   submit.disabled=true;
+  setButtonProgress(submit,true);
+  let success=false;
   message.textContent='Verifying your email…';
   try{
     const client=await requireAuthClient();
     await verifyEmailOtp(client,email,otp);
+    success=true;
     $('#verify-email-form').classList.add('hidden');
     $('#auth-options').classList.remove('hidden');
     setAuthMode('signin');
     await redirectIfSignedIn({promptSignIn:true,emailVerified:true,showIntro:true});
   }catch(error){
+    success=false;
     message.textContent=authFailureMessage(error,'That verification code could not be accepted. Check it and try again.');
   }finally{
     submit.disabled=false;
+    setButtonProgress(submit,false,success);
   }
 }
 async function resendEmailVerification(){
   const button=$('#verification-resend'),message=$('#auth-message'),email=verificationEmail||$('#auth-email').value.trim();
   button.disabled=true;
+  setButtonProgress(button,true);
+  let success=false;
   message.textContent='Sending a new verification code…';
   try{
     const client=await requireAuthClient();
     const result=await client.emailOtp.sendVerificationOtp({email,type:'email-verification'});
     if(result.error)throw result.error;
+    success=true;
     message.textContent=`A new verification code was sent to ${email}.`;
   }catch(error){
     message.textContent=authFailureMessage(error,'Could not resend the verification code. Wait a moment and try again.');
   }finally{
     button.disabled=false;
+    setButtonProgress(button,false,success);
   }
 }
 async function signInWithGoogle(button){
   button.disabled=true;
+  setButtonProgress(button,true);
   setHostLoginIntroPending(true);
   $('#auth-message').textContent='Connecting to Google…';
   try{
@@ -214,6 +230,7 @@ async function signInWithGoogle(button){
     setHostLoginIntroPending(false);
     $('#auth-message').textContent=authFailureMessage(error,'Google sign-in could not be started. Try again.');
     button.disabled=false;
+    setButtonProgress(button,false);
   }
 }
 
