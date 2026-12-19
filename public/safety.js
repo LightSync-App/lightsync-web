@@ -117,8 +117,9 @@ export function normalizeShowPlan(plan, enhancedProtection = true) {
   }
   const isClipPlan = Array.isArray(plan.clips);
   if (plan.loop === true && !isClipPlan) return { ok: false, error: 'Only effect clip plans can loop' };
+  const minimumDurationMs = isClipPlan && plan.loop === true ? 500 : 1_000;
   const maxDurationMs = isClipPlan ? MAX_EFFECT_SCORE_DURATION_MS : MAX_SHOW_DURATION_MS;
-  if (!Number.isSafeInteger(plan.durationMs) || plan.durationMs < 1_000 || plan.durationMs > maxDurationMs) {
+  if (!Number.isSafeInteger(plan.durationMs) || plan.durationMs < minimumDurationMs || plan.durationMs > maxDurationMs) {
     return { ok: false, error: isClipPlan ? 'Effect score duration must be a positive safe integer' : 'Show duration must be between 1 second and 10 minutes' };
   }
   if (plan.anchorMs !== undefined && (!Number.isSafeInteger(plan.anchorMs) || plan.anchorMs < -(plan.durationMs - 1_000) || plan.anchorMs > MAX_SHOW_ANCHOR_MS)) return { ok: false, error: 'Show score start offset is invalid' };
