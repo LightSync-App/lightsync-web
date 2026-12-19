@@ -40,6 +40,7 @@ app.addHook('onClose', async () => accountStore.close());
 const managedAccountCache = new Map();
 const managedAccountCacheTtlMs = 60_000;
 const wss = new WebSocketServer({ noServer: true, maxPayload: 8192, perMessageDeflate: false });
+const awaitingPongs = new Map();
 const rooms = new Map();
 const pendingRoomCodes = new Set();
 const roomLifetimeMs = process.env.NODE_ENV === 'test' && Number.isSafeInteger(Number(process.env.LIGHTSYNC_TEST_ROOM_TTL_MS))
@@ -208,6 +209,7 @@ function savedRoomConfig(room) {
     effect: room.effect,
     rate: room.rate,
     enhancedProtection: room.enhancedProtection,
+    screenMode: room.screenMode,
     screenColor: room.screenColor,
     accentColor: room.accentColor,
     groups: room.groups,
@@ -217,7 +219,7 @@ function savedRoomConfig(room) {
   };
 }
 function roomFromSavedConfig(id, name, ownerSub, savedShowId, config = {}) {
-  const enhancedProtection = config.enhancedProtection !== false;
+  const enhancedProtection = config.enhancedProtection === true;
   const requestedEffect = typeof config.effect === 'string' && Object.hasOwn(TORCH_EFFECTS, config.effect) ? config.effect : 'solid';
   const requestedRate = typeof config.rate === 'number' && Number.isFinite(config.rate) ? config.rate : 1.2;
   const look = normalizeTorchSettings(requestedEffect, requestedRate, enhancedProtection);
@@ -245,7 +247,7 @@ function roomFromSavedConfig(id, name, ownerSub, savedShowId, config = {}) {
     status: 'idle', effect: look.effect, rate: look.rate, enhancedProtection,
     // Guests can participate as soon as the host starts the show. The output
     // remains dark while idle, and stop still forces it off.
-    torchEnabled: true, resumeTorchEnabled: null, screenMode: false,
+    torchEnabled: true, resumeTorchEnabled: null, screenMode: config.screenMode === true,
     screenColor: colorsValid ? config.screenColor.toLowerCase() : '#25c3e8',
     accentColor: colorsValid ? config.accentColor.toLowerCase() : '#a855f7',
     startedAt: 0, pausedAt: 0, epoch: 0, sequence: 0, lastCommandId: 0, lastAudiencePresenceAt: 0,
@@ -263,7 +265,7 @@ function saveRoomSnapshot(room) {
   room.saveQueue = (room.saveQueue || Promise.resolve()).catch(() => {}).then(() => accountStore.updateShow(ownerSub, savedShowId, name, config));
   return room.saveQueue;
 }
-const savedShowCommands = new Set(['effect', 'rate', 'protection', 'screen-colors', 'show-plan', 'groups', 'section-effect', 'sections-reset', 'marquee']);
+const savedShowCommands = new Set(['effect', 'rate', 'protection', 'screen-mode', 'screen-colors', 'show-plan', 'groups', 'section-effect', 'sections-reset', 'marquee']);
 const send = (ws, data) => {
   if (ws.readyState !== WebSocket.OPEN) return;
   if (ws.bufferedAmount > 1_048_576) { ws.close(1013, 'Slow client'); return; }
@@ -616,7 +618,7 @@ app.get('/join/:id', async (req, reply) => {
   return reply.type('text/html; charset=utf-8').send(await fs.readFile(path.join(publicDir, 'audience.html')));
 });
 app.get('/assets/:file', async (req, reply) => {
-  const allowed = new Set(['home.js', 'login.js', 'auth-session.js', 'operator.js', 'operator-diagnostics.js', 'operator-connection.js', 'reconnect-policy.js', 'audience.js', 'audience-immersive.js', 'audience-theme.css', 'controller-workspace.js', 'show-planner.js', 'music-playlist.js', 'keyframe-editor.js', 'custom-color-picker.js', 'effects-studio.js', 'lucide.js', 'ui-motion.js', 'safety.js', 'section-name.js', 'torch-actuator.js', 'audience-state-gate.js', 'clock-sync.js', 'live-audio-analysis.js', 'live-audio-capture.js', 'live-audio-worklet.js', 'styles.css', 'offset-wheel.html', 'offset-wheel.css', 'offset-wheel.js', 'preview-qr.svg', 'host-intro-bootstrap.js']);
+  const allowed = new Set(['home.js', 'login.js', 'auth-session.js', 'operator.js', 'operator-diagnostics.js', 'operator-connection.js', 'reconnect-policy.js', 'audience.js', 'audience-immersive.js', 'audience-theme.css', 'controller-workspace.js', 'show-planner.js', 'music-playlist.js', 'keyframe-editor.js', 'custom-color-picker.js', 'effects-studio.js', 'show-setup.js', 'lucide.js', 'ui-motion.js', 'safety.js', 'section-name.js', 'torch-actuator.js', 'audience-state-gate.js', 'clock-sync.js', 'live-audio-analysis.js', 'live-audio-capture.js', 'live-audio-worklet.js', 'styles.css', 'offset-wheel.html', 'offset-wheel.css', 'offset-wheel.js', 'preview-qr.svg', 'host-intro-bootstrap.js']);
   if (!allowed.has(req.params.file)) return reply.code(404).send({ error: 'Not found' });
   const isVersionedAsset = typeof req.query.v === 'string' && /^[A-Za-z0-9._-]{1,80}$/.test(req.query.v);
   reply.header('Cache-Control', isVersionedAsset ? 'public, max-age=31536000, immutable' : 'no-store');
@@ -633,6 +635,7 @@ app.post('/api/rooms', async (req, reply) => {
   if (rooms.size >= maxRooms) return reply.code(503).send({ error: 'Room capacity reached' });
   const name = typeof req.body?.name === 'string' ? req.body.name.trim().slice(0, 48) : '';
   if (!name) return reply.code(400).send({ error: 'Enter a show name' });
+  if (req.body?.screenMode !== undefined && typeof req.body.screenMode !== 'boolean') return reply.code(400).send({ error: 'Choose screen or flashlight output' });
   let room, id, savedShowId;
   try {
     const reservedCodes = new Set(await accountStore.listRoomCodes());
@@ -640,7 +643,7 @@ app.post('/api/rooms', async (req, reply) => {
       id = createRoomId(reservedCodes);
       reservedCodes.add(id);
       pendingRoomCodes.add(id);
-      room = roomFromSavedConfig(id, name, account.sub, null);
+      room = roomFromSavedConfig(id, name, account.sub, null, { screenMode: req.body?.screenMode === true });
       try {
         savedShowId = await accountStore.createShow(account.sub, name, savedRoomConfig(room), id);
       } finally {
@@ -754,8 +757,7 @@ app.server.on('upgrade', (req, socket, head) => {
   wss.handleUpgrade(req, socket, head, (ws) => wss.emit('connection', ws, req));
 });
 wss.on('connection', (ws) => {
-  ws.isAlive = true;
-  ws.on('pong', () => { ws.isAlive = true; });
+  ws.on('pong', () => { awaitingPongs.delete(ws); });
   const helloTimer = setTimeout(() => { if (!ws.role) ws.close(1008, 'Authentication timeout'); }, 5000);
   helloTimer.unref();
   const rateWindow = [];
@@ -904,13 +906,14 @@ wss.on('connection', (ws) => {
             () => send(ws, { type: 'ack', command: message.command, commandId: message.commandId }),
             (error) => { app.log.error({ error: error.message }, 'Could not update saved show'); send(ws, { type: 'error', command: message.command, commandId: message.commandId, message: 'The show changed, but its saved setup could not be updated. Check server storage and try again.' }); },
           );
-        } else send(ws, { type: 'ack', command: message.command });
+        } else send(ws, { type: 'ack', command: message.command, commandId: message.commandId });
       } else send(ws, { type: 'error', command: message.command, commandId: message.commandId, message: 'Control update was rate limited; the latest value may not have applied' });
     } else return ws.close(1008, 'Unsupported message type');
   });
   ws.on('error', () => {});
   ws.on('close', () => {
     clearTimeout(helloTimer);
+    awaitingPongs.delete(ws);
     clearPendingState(ws);
     clearPendingLiveAudio(ws);
     if (ws.room && ws.role) {
@@ -925,14 +928,28 @@ wss.on('connection', (ws) => {
 const port = Number(process.env.PORT || 3000);
 if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('PORT must be a whole number between 1 and 65535');
 const host = process.env.HOST || '127.0.0.1';
-const heartbeatTimer = setInterval(() => {
+const websocketHeartbeatTimer = setInterval(() => {
   const now = Date.now();
   for (const ws of wss.clients) {
-    if (ws.lastPingAt && !ws.isAlive) { ws.terminate(); continue; }
-    if (!ws.lastPingAt || now - ws.lastPingAt >= 20_000) { ws.isAlive = false; ws.lastPingAt = now; ws.ping(); }
-    if (ws.role === 'operator' && ws.claims?.exp <= now) ws.close(1008, 'Operator session expired');
+    if (ws.readyState !== WebSocket.OPEN) continue;
+    awaitingPongs.set(ws, now + 3_000);
+    try { ws.ping(); }
+    catch { awaitingPongs.delete(ws); ws.terminate(); }
   }
+}, 20_000);
+websocketHeartbeatTimer.unref();
+const heartbeatSweepTimer = setInterval(() => {
+  const now = Date.now();
+  for (const [ws, deadline] of awaitingPongs) {
+    if (ws.readyState !== WebSocket.OPEN) awaitingPongs.delete(ws);
+    else if (deadline <= now) { awaitingPongs.delete(ws); ws.terminate(); }
+  }
+}, 1_000);
+heartbeatSweepTimer.unref();
+const heartbeatTimer = setInterval(() => {
+  const now = Date.now();
   for (const room of rooms.values()) {
+    for (const ws of room.operators) if (ws.claims?.exp <= now) ws.close(1008, 'Operator session expired');
     if (room.status === 'running' && now - (room.lastOperatorHeartbeat || 0) > showLeaseMs) {
       room.status = 'paused'; room.pausedAt = Math.max(0, serverNow() - room.startedAt); room.startedAt = 0; room.resumeTorchEnabled = room.torchEnabled; room.torchEnabled = false; room.epoch++;
       publish(room, 'stop');
@@ -962,6 +979,8 @@ function gracefulShutdown(signal) {
     shuttingDown = true;
     app.log.info({ signal }, 'LightSync shutting down');
     clearInterval(heartbeatTimer);
+    clearInterval(websocketHeartbeatTimer);
+    clearInterval(heartbeatSweepTimer);
     clearInterval(roomExpiryTimer);
     for (const room of rooms.values()) {
       room.status = 'idle'; room.torchEnabled = false; room.epoch++;

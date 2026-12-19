@@ -18,3 +18,12 @@ export function operatorOriginsMatch(publicUrl, currentOrigin) {
     return false;
   }
 }
+
+export function getTransportAvailability(status, connected, pending = false) {
+  const unavailable = !connected || pending || !['idle', 'paused', 'running'].includes(status);
+  return {
+    startDisabled: unavailable || status === 'running',
+    pauseDisabled: unavailable || status !== 'running',
+    stopDisabled: unavailable || status === 'idle',
+  };
+}

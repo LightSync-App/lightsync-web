@@ -8,7 +8,7 @@
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@100..900&amp;family=Geist+Mono:wght@100..900&amp;family=Inter:wght@800&amp;display=swap" rel="stylesheet">
   <script src="/assets/host-intro-bootstrap.js?v=host-intro-2"></script>
-  <link rel="stylesheet" href="/assets/styles.css?v=ui-motion-4">
+  <link rel="stylesheet" href="/assets/styles.css?v=ui-motion-5">
 </head>
 <body class="operator-page">
   <div id="host-login-intro" class="host-login-intro" aria-hidden="true"><span class="host-login-intro-scale"><svg id="host-login-intro-logo" class="host-login-intro-logo" viewBox="0 0 160 160" aria-hidden="true"><defs><linearGradient id="host-login-intro-neon" x1="0" y1="0" x2="0.8" y2="1"><stop offset="0" stop-color="#d9a8ff"/><stop offset=".52" stop-color="#ff7bdb"/><stop offset="1" stop-color="#ff168b"/></linearGradient><linearGradient id="host-login-intro-fill" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e8ddff"/><stop offset=".48" stop-color="#fff0ff"/><stop offset="1" stop-color="#ffd1ec"/></linearGradient><filter id="host-login-intro-halo" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="8"/></filter><filter id="host-login-intro-blur" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="3.5"/></filter></defs><text class="host-login-intro-color-glow violet" x="80" y="119" text-anchor="middle">Ls</text><text class="host-login-intro-color-glow blue" x="80" y="119" text-anchor="middle">Ls</text><text class="host-login-intro-color-glow red" x="80" y="119" text-anchor="middle">Ls</text><text class="host-login-intro-aura" x="80" y="119" text-anchor="middle">Ls</text><text class="host-login-intro-outline" x="80" y="119" text-anchor="middle">Ls</text><text class="host-login-intro-fill" x="80" y="119" text-anchor="middle">Ls</text></svg></span></div>
@@ -41,20 +41,20 @@
         </div>
       </div>
       <div class="setup-entry">
-        <div class="setup-entry-heading"><div class="eyebrow">SHOW SETUP</div><h2 id="setup-title">Start a show</h2></div>
+        <div class="setup-entry-heading"><div class="eyebrow">SHOW SETUP</div><h2 id="setup-title">Setup a new show</h2></div>
         <section id="saved-show-library" class="saved-show-library hidden" aria-labelledby="saved-show-title">
           <div class="saved-show-library-heading"><div><div class="eyebrow">YOUR LIGHTSYNC LIBRARY</div><h3 id="saved-show-title">Saved shows</h3></div><span id="saved-show-count" class="saved-show-count">0 SHOWS</span></div>
           <p id="saved-show-storage" class="saved-show-storage hidden" role="status"></p>
           <div id="saved-show-list" class="saved-show-list"></div>
           <p id="saved-show-empty" class="saved-show-empty hidden">Your saved shows will appear here after you create one.</p>
         </section>
-        <form id="create-form" class="host-create-form hidden"><label for="show-name">Show name</label><div class="create-row"><input id="show-name" maxlength="48" required placeholder="Friday night lights"><button type="submit" class="button button-primary button-large">Start a new show <span aria-hidden="true">→</span></button></div></form>
+        <button id="setup-new-show" class="button button-primary button-large hidden" type="button">Setup new show <span aria-hidden="true">→</span></button>
         <div class="setup-entry-footer"><span class="status-square" aria-hidden="true"></span><span>Guests join with lights off until they choose an output.</span></div>
         <nav class="legal-links host-legal-links" aria-label="Legal"><a href="/privacy">Privacy Policy</a><a href="/terms">Terms of Use</a></nav>
       </div>
     </section>
     <section id="console" class="hidden">
-      <div class="console-heading"><div><div class="eyebrow">SHOW CONTROL</div><h1 id="room-name">Your show</h1><span id="room-id" class="muted"></span></div><div class="console-heading-actions"><button id="new-show" class="button button-primary hidden">Start a new show</button></div></div>
+      <div id="console-heading" class="console-heading"><div><div class="eyebrow">SHOW CONTROL</div><h1 id="room-name">Your show</h1><span id="room-id" class="muted"></span></div><div class="console-heading-actions"><button id="new-show" class="button button-primary hidden">Setup new show</button></div></div>
       <section class="desk-status" aria-label="Live diagnostics"><div><span class="desk-label">NETWORK</span><strong id="network-health">MEASURING</strong></div><div><span class="desk-label">BEST ROUND TRIP</span><strong id="network-rtt">—</strong></div><div><span class="desk-label">ROOM CLOCK MAP</span><strong id="clock-offset" title="Internal mapping between this browser timer and the room timer. Network delay is shown separately as round trip.">—</strong><small class="clock-help">Internal timer mapping · refreshed every 10 s</small></div><div><span class="desk-label">STATE SEQUENCE</span><strong id="state-sequence">0</strong></div><div><span class="desk-label">CONNECTED NOW</span><strong id="connected-count">0</strong></div></section>
       <div id="origin-alert" class="origin-alert hidden" role="alert"></div>
 
@@ -111,7 +111,7 @@
         <div class="desk-pane-heading"><div><h2 id="live-step-title">Run the room</h2><p>Pause preserves show progress. Stop turns lights off; Start begins a fresh run. End Show closes guest access.</p></div><span id="live-status" class="ready-chip">STANDING BY</span></div>
         <div class="live-grid" data-workspace-grid="live" aria-label="Live controls workspace">
           <section class="card live-controls-card"><div class="section-title">SHOW TRANSPORT</div><div class="transport"><button id="start" class="button button-primary"><span>Start show</span></button><button id="pause" class="button button-secondary">Pause</button><button id="stop" class="button button-quiet">Stop</button></div>
-            <div class="control-columns"><div class="control-block"><div class="section-title">AUDIENCE OUTPUT</div><p class="small-copy">Choose how connected phones light up. Guest local controls remain available.</p><label class="toggle-row" for="torch-toggle"><span>Allow light effects for guests</span><input id="torch-toggle" type="checkbox"><span class="toggle" aria-hidden="true"></span></label><label class="toggle-row" for="screen-mode-toggle"><span><strong>Screen output for everyone</strong><small>Use the selected colors on every joined phone</small></span><input id="screen-mode-toggle" type="checkbox"><span class="toggle" aria-hidden="true"></span></label><label class="toggle-row protection-toggle" for="protection-toggle"><span><strong>Enhanced accessibility protection</strong><small>Default on · maximum 1.5 flashes/s</small></span><input id="protection-toggle" type="checkbox" checked><span class="toggle" aria-hidden="true"></span></label><p class="small-copy">Torches stay white. Color controls affect screen effects. The device light ceiling remains 3 pulses/s with enhanced protection off.</p></div>
+            <div class="control-columns"><div class="control-block"><div class="section-title">AUDIENCE OUTPUT</div><p class="small-copy">Choose how connected phones light up. Guest local controls remain available.</p><label class="toggle-row" for="torch-toggle"><span>Allow light effects for guests</span><input id="torch-toggle" type="checkbox"><span class="toggle" aria-hidden="true"></span></label><label class="toggle-row" for="screen-mode-toggle"><span><strong>Screen output for everyone</strong><small>Use the selected colors on every joined phone</small></span><input id="screen-mode-toggle" type="checkbox"><span class="toggle" aria-hidden="true"></span></label><label class="toggle-row protection-toggle" for="protection-toggle"><span><strong>Enhanced accessibility protection</strong><small>Off by default · caps at 1.5 flashes/s when enabled</small></span><input id="protection-toggle" type="checkbox"><span class="toggle" aria-hidden="true"></span></label><p class="small-copy">Torches stay white. Color controls affect screen effects. The device light ceiling remains 3 pulses/s with enhanced protection off.</p></div>
               <div class="control-block"><div class="section-title">CROWD MESSAGE</div><p class="small-copy">Send text to joined phones. Messages never control the light.</p><div class="message-form"><input id="message" maxlength="90" placeholder="Type a shout-out"><button id="send-message" class="button button-secondary">Send</button></div><p class="small-copy" id="message-preview" aria-live="polite"></p></div></div>
             <div class="safety-foot"><strong>Fixed light safeguards:</strong> no more than 3 light on-edges in any rolling second, immediate Stop control, and a local off control on every phone.</div>
           </section>
@@ -135,5 +135,28 @@
     </form>
   </dialog>
   <div id="palette-context-menu" class="palette-context-menu" hidden><button data-palette-action="edit">Edit / rename</button><button data-palette-action="export">Save as JSON</button><button data-palette-action="delete">Delete palette</button></div><input id="palette-import-file" type="file" accept="application/json,.json" hidden>
-  <div id="toast" class="toast" role="status" aria-live="polite"></div><script type="module" src="/assets/operator.js?v=operator-ui-motion-1"></script><script type="module" src="/assets/controller-workspace.js?v=workspace-account-settings-1"></script>
+  <dialog id="new-show-dialog" class="new-show-dialog" aria-labelledby="new-show-dialog-title">
+    <div class="new-show-dialog-panel">
+      <header class="new-show-dialog-header"><div><div class="eyebrow">SHOW SETUP</div><h2 id="new-show-dialog-title">Set up your show</h2></div><button id="new-show-close" class="square-icon" type="button" aria-label="Close show setup">×</button></header>
+      <div id="new-show-config-step">
+        <p class="small-copy">Name the show and choose how guests will light the room. You can change output settings later.</p>
+        <form id="create-form" class="new-show-form">
+          <label for="show-name">Show name<input id="show-name" maxlength="48" required placeholder="Friday night lights" autocomplete="off"></label>
+          <fieldset class="show-output-picker"><legend>Show output</legend>
+            <label class="show-output-option"><input type="radio" name="show-output" value="screen" checked><span><strong>Screen</strong><small>Guests use their phone screens</small></span></label>
+            <label class="show-output-option"><input type="radio" name="show-output" value="flashlight"><span><strong>Flashlight</strong><small>Guests opt in to their device light</small></span></label>
+          </fieldset>
+          <button type="submit" class="button button-primary button-large">Create show <span aria-hidden="true">→</span></button>
+        </form>
+      </div>
+      <section id="new-show-share-step" class="new-show-share-step" hidden aria-labelledby="new-show-share-title">
+        <h3 id="new-show-share-title">Your show is ready</h3><p class="small-copy">Guests can scan this code to join. You can also continue and share it from the operator.</p>
+        <div class="new-show-qr-wrap"><img id="new-show-qr" src="/favicon.svg" alt="QR code for joining this show"><span>ROOM <strong id="new-show-room-code"></strong></span></div>
+        <a id="new-show-qr-download" class="button button-secondary" download>Download QR code</a>
+        <p class="new-show-join-link"><a id="new-show-join-link" target="_blank" rel="noopener noreferrer"></a></p>
+        <button id="new-show-continue" class="button button-primary button-large" type="button">Continue to operator <span aria-hidden="true">→</span></button>
+      </section>
+    </div>
+  </dialog>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div><script type="module" src="/assets/operator.js?v=operator-ui-motion-2"></script><script type="module" src="/assets/controller-workspace.js?v=workspace-account-settings-1"></script>
 </body></html>
