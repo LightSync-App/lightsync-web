@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { BEAT_PULSE_MS, blendShowColors, decodeBeatMap, decodeBeatStyles, MAX_EFFECT_CLIPS, normalizeShowPlan, sampleTorch, showStateAt } from '../src/safety.js';
+import { BEAT_PULSE_MS, blendShowColors, decodeBeatMap, decodeBeatStyles, MAX_EFFECT_CLIPS, normalizeShowPlan, sampleScreen, sampleTorch, showStateAt } from '../src/safety.js';
 import { buildMusicPlan, detectBeatTimes, encodeBeatMap } from '../public/show-planner.js';
 import { cleanTrackTitle } from '../public/music-playlist.js';
 
@@ -128,19 +128,28 @@ test('effect clips overlap, blend colors, and stay scoped to their audience lane
   assert.equal(blendShowColors([{ screenColor: '#000000' }, { screenColor: '#ffffff' }]), '#808080');
 });
 
-test('looping effect clips wrap for audience output and reset torch phase each cycle', () => {
-  const result = normalizeShowPlan({ durationMs: 1_000, loop: true, clips: [
+test('looping effect clips leave a half-second rest before restarting', () => {
+  const result = normalizeShowPlan({ durationMs: 1_500, loop: true, clips: [
     { at: 0, endAt: 1_000, effect: 'pulse', rate: 1.2, screenColor: '#ff315a', accentColor: '#ffd21f', group: null },
   ] });
   assert.equal(result.ok, true);
   assert.equal(result.plan.loop, true);
   const state = { status: 'running', torchEnabled: true, startedAt: 5_000, showPlan: result.plan };
-  const secondCycle = showStateAt(state, 6_000);
-  assert.equal(secondCycle.activeCues[0].at, 1_000);
+  const lastClip = showStateAt(state, 5_999);
+  assert.equal(lastClip.activeCues.length, 1);
+  const rest = showStateAt(state, 6_250);
+  assert.equal(rest.status, 'idle');
+  assert.equal(sampleTorch(rest, 6_250), false);
+  assert.equal(sampleScreen(rest, 6_250), false);
+  const secondCycle = showStateAt(state, 6_500);
+  assert.equal(secondCycle.activeCues[0].at, 1_500);
   assert.equal(secondCycle.screenColor, '#ff315a');
-  assert.equal(sampleTorch(secondCycle, 6_000), true);
+  assert.equal(sampleTorch(secondCycle, 6_500), true);
   assert.equal(normalizeShowPlan({ ...result.plan, loop: 'yes' }).ok, false);
   assert.equal(normalizeShowPlan({ durationMs: 1_000, loop: true, cues: [{ at: 0, effect: 'pulse', rate: 1, screenColor: '#ff315a', accentColor: '#ffd21f', group: null }] }).ok, false);
+  assert.equal(normalizeShowPlan({ durationMs: 600, loop: true, clips: [
+    { at: 0, endAt: 100, effect: 'pulse', rate: 1.2, screenColor: '#ff315a', accentColor: '#ffd21f', group: null },
+  ] }).ok, true);
 });
 
 test('effect clip plans reject mixed, out-of-bounds, and oversized schedules', () => {
