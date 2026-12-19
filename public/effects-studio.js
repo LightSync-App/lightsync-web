@@ -1,4 +1,4 @@
-import { MAX_EFFECT_CLIPS, createTorchGovernor, maxRateForEffect, normalizeShowPlan, sampleScreen, sampleTorch, showStateAt } from './safety.js';
+import { MAX_EFFECT_CLIPS, createTorchGovernor, maxRateForEffect, normalizeShowPlan, sampleScreen, sampleTorch, showStateAt } from './safety.js?v=effect-loop-1';
 
 const STORAGE_KEY = 'lightsync.effects-studio.v1';
 const MAX_SLOTS = 5;
@@ -6,15 +6,26 @@ const MAX_CUES = MAX_EFFECT_CLIPS;
 const MAX_LEGACY_CUES = 24;
 const MIN_CLIP_MS = 100;
 const SNAP_MS = 100;
+const SNAP_DISTANCE_PX = 8;
+const LOOP_GAP_MS = 500;
+const TIMELINE_AXIS_OFFSET = 120;
+const MIN_CYCLE_INTERVAL_MS = 667;
+const MAX_CYCLE_INTERVAL_MS = 4000;
+const ENERGY_LABELS = ['', 'Ambient', 'Gentle', 'Flowing', 'Lively', 'Intense', 'Maximum'];
 const DEFAULT_SCORE_MS = 60_000;
 const DEFAULT_CLIP_MS = 10_000;
 const SUPPORTED_EFFECTS = new Set(['pulse', 'doubleBeat', 'heartbeat', 'beacon', 'siren', 'sparkle', 'twinkle', 'morse', 'march', 'stutter', 'crescendo', 'solid', 'rapidSparkle']);
+
+function getLoopDurationMs(clips) {
+  const lastEffectEnd = clips.reduce((latest, clip) => Math.max(latest, clip.endAt), 0);
+  return lastEffectEnd + LOOP_GAP_MS;
+}
 
 export function compileEffectCues(effect, { screenColor = '#25c3e8', accentColor = '#a855f7', rate = 1.2, enhancedProtection = true, loop = false } = {}) {
   if (typeof loop !== 'boolean') throw new Error('Loop must be enabled or disabled.');
   if (Array.isArray(effect?.clips)) {
     const clips = effect.clips.map(({ id: _id, ...clip }) => clip);
-    const result = normalizeShowPlan({ durationMs: effect.durationMs, clips, ...(loop ? { loop: true } : {}) }, enhancedProtection);
+    const result = normalizeShowPlan({ durationMs: loop ? getLoopDurationMs(clips) : effect.durationMs, clips, ...(loop ? { loop: true } : {}) }, enhancedProtection);
     if (!result.ok) throw new Error(result.error);
     return result.plan;
   }
@@ -50,6 +61,28 @@ export function serializeEffect(effect) {
 
 function clone(value) { return JSON.parse(JSON.stringify(value)); }
 function snap(value) { return Math.max(0, Math.round(value / SNAP_MS) * SNAP_MS); }
+export function snapClipStart({ time, durationMs, clipId, clips, playheadMs, pxPerMs, bypassSnapping = false }) {
+  const maxStart = Number.MAX_SAFE_INTEGER - durationMs;
+  const boundedTime = Math.max(0, Math.min(maxStart, time));
+  if (bypassSnapping) return boundedTime;
+
+  const anchors = [playheadMs];
+  for (const clip of clips) {
+    if (clip.id !== clipId) anchors.push(clip.at, clip.endAt);
+  }
+  let nearest = null, nearestDistance = SNAP_DISTANCE_PX;
+  for (const anchor of anchors) {
+    for (const candidate of [anchor, anchor - durationMs]) {
+      if (!Number.isFinite(candidate) || candidate < 0 || candidate > maxStart) continue;
+      const distance = Math.abs(candidate - boundedTime) * pxPerMs;
+      if (distance <= SNAP_DISTANCE_PX && distance < nearestDistance) {
+        nearest = candidate;
+        nearestDistance = distance;
+      }
+    }
+  }
+  return nearest ?? snap(boundedTime);
+}
 function formatTimecode(ms) {
   const total = Math.max(0, ms) / 1000, whole = Math.floor(total);
   const hours = Math.floor(whole / 3600), minutes = Math.floor(whole / 60) % 60, seconds = whole % 60, fraction = Math.round((total - whole) * 10);
@@ -109,24 +142,43 @@ function readSlots() {
   } catch { return Array(MAX_SLOTS).fill(null); }
 }
 
-export function initializeEffectsStudio({ effects, getSections, getDefaults, getPalettes = () => [], onApply, notify }) {
+export function initializeEffectsStudio({ effects, getSections, getAudienceCount = () => 0, getDefaults, getPalettes = () => [], onApply, notify }) {
   const $ = (selector) => document.querySelector(selector);
   const slots = $('#effects-studio-slots-list'), homeSlots = $('#effects-studio-home-slots-list');
   const emptyLibrary = $('#effects-studio-empty-library'), homeEmptyLibrary = $('#effects-studio-home-empty-library');
   const library = $('#effects'), libraryHome = $('#effects-light-design-home'), libraryDock = $('#effects-studio-library');
   const timeline = $('#effects-studio-timeline'), ruler = $('#effects-studio-ruler'), tracks = $('#effects-studio-tracks');
   const playhead = $('#effects-studio-playhead'), previewToggle = $('#effects-studio-preview-toggle');
+  const followButton = $('#effects-studio-follow-playhead');
   const clipMenu = $('#effects-studio-clip-menu'), crowd = $('#effects-studio-crowd');
-  if (!slots || !homeSlots || !emptyLibrary || !homeEmptyLibrary || !library || !libraryHome || !libraryDock || !timeline || !ruler || !tracks || !playhead || !previewToggle || !clipMenu || !crowd) return;
+  if (!slots || !homeSlots || !emptyLibrary || !homeEmptyLibrary || !library || !libraryHome || !libraryDock || !timeline || !ruler || !tracks || !playhead || !previewToggle || !followButton || !clipMenu || !crowd) return;
+
+  const dragPreview = document.createElement('div');
+  dragPreview.className = 'effects-studio-drag-preview';
+  dragPreview.hidden = true;
+  dragPreview.setAttribute('aria-hidden', 'true');
+  const dragPreviewSwatch = document.createElement('span'), dragPreviewCopy = document.createElement('span');
+  const dragPreviewLabel = document.createElement('strong'), dragPreviewTarget = document.createElement('small');
+  dragPreviewSwatch.className = 'effects-studio-drag-preview-swatch';
+  dragPreviewCopy.className = 'effects-studio-drag-preview-copy';
+  dragPreviewLabel.className = 'effects-studio-drag-preview-label';
+  dragPreviewTarget.className = 'effects-studio-drag-preview-target';
+  dragPreviewCopy.append(dragPreviewLabel, dragPreviewTarget);
+  dragPreview.append(dragPreviewSwatch, dragPreviewCopy);
+  document.body.append(dragPreview);
 
   let saved = readSlots();
   let working = { name: '', durationMs: DEFAULT_SCORE_MS, clips: [] };
   let selectedId = null, editingSlot = -1, pointerDrag = null, clipboardClip = null, selectedGroup = null, hasSelectedGroup = false, zoom = 1;
   let crowdSignature = '', crowdDevices = [];
   let propertyPreviewTimer = 0, propertyPreviewClipId = null, propertyPreviewGovernor = createTorchGovernor();
-  let previewTimeMs = 0, previewPlaying = false, previewStartedAt = 0, previewFrame = null;
+  let previewTimeMs = 0, previewPlaying = false, previewStartedAt = 0, previewFrame = null, followPlayheadEnabled = true;
   const tell = (message) => notify?.(message);
   const clipById = (id) => working.clips.find((clip) => clip.id === id);
+  const scrollToPlayhead = () => {
+    const x = previewTimeMs * scoreGeometry().pxPerMs + TIMELINE_AXIS_OFFSET;
+    timeline.scrollLeft = Math.max(0, Math.round(x - timeline.clientWidth * 0.45));
+  };
   const defaults = () => {
     const value = getDefaults() || {};
     return {
@@ -177,54 +229,83 @@ export function initializeEffectsStudio({ effects, getSections, getDefaults, get
     if (marker) marker.style.left = `${x}px`;
     playhead.max = String(working.durationMs);
     playhead.value = String(Math.min(working.durationMs, previewTimeMs));
+    playhead.style.setProperty('--playhead-progress', `${Math.min(100, previewTimeMs / working.durationMs * 100)}%`);
+    playhead.setAttribute('aria-valuetext', `${formatTimecode(previewTimeMs)} of ${formatTimecode(working.durationMs)}`);
     $('#effects-studio-playhead-time').textContent = formatTimecode(previewTimeMs);
     $('#effects-studio-clock').textContent = formatTimecode(previewTimeMs);
-    if (previewPlaying && x > timeline.scrollLeft + timeline.clientWidth - 150) timeline.scrollLeft = Math.max(0, x - timeline.clientWidth + 150);
+    if (previewPlaying && followPlayheadEnabled) scrollToPlayhead();
   };
   const renderCrowd = (plan) => {
-    const sectionClips = working.clips.some((clip) => clip.group !== null);
-    const groups = sectionClips
-      ? (getSections().length ? getSections().map((section) => ({ index: section.index, name: section.name })) : [...new Set(working.clips.filter((clip) => clip.group !== null).map((clip) => clip.group))].map((index) => ({ index, name: `Section ${index + 1}` })))
-      : [{ index: null, name: 'Everyone' }];
-    const signature = groups.map((group) => `${group.index}:${group.name}`).join('|');
+    const sections = getSections().map((section) => ({
+      index: section.index,
+      name: section.name,
+      joined: Number.isSafeInteger(section.joined) ? section.joined : 0,
+    }));
+    const clipGroups = [...new Set(working.clips.filter((clip) => clip.group !== null).map((clip) => clip.group))]
+      .map((index) => ({ index, name: `Section ${index + 1}`, joined: 0 }));
+    const groups = sections.length ? sections : clipGroups.length ? clipGroups : [{ index: null, name: 'Everyone', joined: getAudienceCount() }];
+    const grouped = groups[0].index !== null;
+    const signature = JSON.stringify(groups.map(({ index, name, joined }) => [index, name, joined]));
+    crowd.classList.toggle('section-crowd-previews', grouped);
+    crowd.classList.toggle('crowd-preview', !grouped);
+    crowd.setAttribute('role', grouped ? 'group' : 'img');
     if (signature !== crowdSignature) {
       crowdSignature = signature;
       crowd.replaceChildren();
       crowdDevices = [];
-      for (const group of groups) {
-        const row = document.createElement('div'), label = document.createElement('strong'), devices = document.createElement('div');
-        row.className = 'effects-simulated-section';
-        label.textContent = group.name;
-        label.title = group.index === null ? 'All joined audience devices' : `Simulated devices in ${group.name}`;
-        devices.className = 'effects-simulated-devices';
-        for (let index = 0; index < 12; index++) {
+      if (!grouped) {
+        crowd.setAttribute('aria-label', 'Everyone simulated audience lights');
+        for (let index = 0; index < 96; index++) {
           const device = document.createElement('span');
-          device.className = 'effects-simulated-device';
+          device.className = 'crowd-cell';
           device.setAttribute('aria-hidden', 'true');
-          devices.append(device);
-          crowdDevices.push({ group: group.index, index, node: device, governor: createTorchGovernor() });
+          crowd.append(device);
+          crowdDevices.push({ group: null, index, total: 96, node: device, governor: createTorchGovernor() });
         }
-        row.append(label, devices);
-        crowd.append(row);
+      } else {
+        crowd.setAttribute('aria-label', 'Simulated audience sections');
+        for (const group of groups) {
+          const row = document.createElement('section'), heading = document.createElement('div'), label = document.createElement('strong'), count = document.createElement('span'), devices = document.createElement('div');
+          row.className = 'section-crowd-card';
+          heading.className = 'section-crowd-heading';
+          label.textContent = group.name;
+          count.textContent = `${group.joined} joined`;
+          heading.append(label, count);
+          devices.className = 'crowd-preview section-crowd-grid';
+          devices.setAttribute('role', 'img');
+          devices.setAttribute('aria-label', `${group.name} simulated audience lights`);
+          for (let index = 0; index < 36; index++) {
+            const device = document.createElement('span');
+            device.className = 'crowd-cell';
+            device.setAttribute('aria-hidden', 'true');
+            devices.append(device);
+            crowdDevices.push({ group: group.index, index, total: 36, node: device, governor: createTorchGovernor() });
+          }
+          row.append(heading, devices);
+          crowd.append(row);
+        }
       }
     }
+    const now = performance.now(), enhancedProtection = defaults().enhancedProtection;
     for (const device of crowdDevices) {
-      const state = showStateAt({ status: 'running', startedAt: 0, torchEnabled: true, enhancedProtection: defaults().enhancedProtection, screenMode: false, showPlan: plan }, previewTimeMs, device.group);
+      const state = showStateAt({ status: 'running', startedAt: 0, torchEnabled: true, enhancedProtection, screenMode: false, showPlan: plan }, previewTimeMs, device.group);
       const active = state.activeCues || [];
       const hasScreen = active.some((clip) => clip.output !== 'torch');
       const hasTorch = active.some((clip) => clip.output !== 'screen');
       const seed = ((device.group ?? 0) + 1) * 7919 + device.index * 104729;
-      const screenWanted = hasScreen && sampleScreen(state, previewTimeMs, seed, device.index, 12);
-      const torchWanted = hasTorch && sampleTorch(state, previewTimeMs, seed, device.index, 12);
+      const screenWanted = hasScreen && sampleScreen(state, previewTimeMs, seed, device.index, device.total);
+      const torchWanted = hasTorch && sampleTorch(state, previewTimeMs, seed, device.index, device.total);
       const wanted = screenWanted || torchWanted;
-      const safe = device.governor(wanted, performance.now(), defaults().enhancedProtection);
-      device.node.classList.toggle('is-lit', safe);
-      device.node.style.setProperty('--device-color', screenWanted && safe ? state.screenColor : '#fff');
+      const safe = device.governor(wanted, now, enhancedProtection);
+      device.node.classList.toggle('lit', safe);
+      device.node.classList.toggle('group-lit', active.some((clip) => clip.group !== null && clip.group === device.group));
+      device.node.style.setProperty('--cell-color', screenWanted && safe ? state.screenColor : '#fff');
     }
   };
   const renderPreview = () => {
-    const effectName = $('#effects-studio-preview-effect'), swatch = $('#effects-studio-preview-swatch');
+    const effectName = $('#effects-studio-preview-effect');
     const colorLabel = $('#effects-studio-preview-color'), torch = $('#effects-studio-preview-torch');
+    $('#effects-studio-preview-clock').textContent = `PLAYHEAD · ${formatTimecode(previewTimeMs)}`;
     const hasClips = working.clips.length > 0;
     previewToggle.disabled = !hasClips;
     $('#effects-studio-save').disabled = !hasClips;
@@ -232,32 +313,28 @@ export function initializeEffectsStudio({ effects, getSections, getDefaults, get
     $('#effects-studio-export').disabled = !hasClips;
     if (!working.clips.length) {
       effectName.textContent = 'No effect at playhead';
-      swatch.style.backgroundColor = 'transparent';
-      swatch.textContent = '—';
       colorLabel.textContent = 'Screen output · —';
       torch.classList.remove('is-on');
       torch.textContent = 'Flashlight off';
       renderCrowd({ durationMs: working.durationMs, clips: [] });
       return;
     }
-    const plan = compileEffectCues(working, defaults());
+    const plan = compileEffectCues(working, { ...defaults(), loop: true });
     const baseState = { status: 'running', startedAt: 0, torchEnabled: true, screenMode: true, showPlan: plan };
     const state = showStateAt(baseState, previewTimeMs, hasSelectedGroup ? selectedGroup : null);
     const activeCues = state.activeCues || [];
     if (!activeCues.length) {
       effectName.textContent = 'No effect at playhead';
-      swatch.style.backgroundColor = 'transparent';
-      swatch.textContent = '—';
       colorLabel.textContent = 'Screen output · —';
       torch.classList.remove('is-on');
       torch.textContent = 'Flashlight off';
     } else {
       const names = activeCues.map((clip) => effects.find(([id]) => id === clip.effect)?.[1] || clip.effect);
-      effectName.textContent = names.join(' + ');
-      swatch.style.backgroundColor = state.screenColor;
-      swatch.textContent = '';
+      const intervalMs = Math.round(1000 / Math.max(0.25, state.rate || 0.25));
+      const intervalLabel = activeCues.every((clip) => clip.effect === 'solid') ? 'STEADY' : `${intervalMs} ms · ${(intervalMs / 1000).toFixed(2)} s`;
+      effectName.textContent = `${names.join(' + ')} · ${intervalLabel}`;
       const outputs = [...new Set(activeCues.map((clip) => clip.output || 'screen'))];
-      colorLabel.textContent = `${outputs.map((output) => output === 'torch' ? 'Flashlight' : 'Screen').join(' + ')} · ${state.screenColor.toUpperCase()}`;
+      colorLabel.textContent = outputs.includes('screen') ? `Screen output · ${state.screenColor.toUpperCase()}` : 'Screen output · off';
       const torchOn = activeCues.some((clip) => clip.output === 'torch') && sampleTorch({ ...state, activeCues: activeCues.filter((clip) => clip.output === 'torch') }, previewTimeMs);
       torch.classList.toggle('is-on', torchOn);
       torch.textContent = torchOn ? 'Flashlight pulse' : 'Flashlight off';
@@ -283,17 +360,12 @@ export function initializeEffectsStudio({ effects, getSections, getDefaults, get
   };
   const tickPreview = () => {
     if (!previewPlaying) return;
-    const elapsed = performance.now() - previewStartedAt;
-    if (elapsed >= working.durationMs) {
-      updatePreviewTime(working.durationMs);
-      pausePreview();
-      return;
-    }
+    const elapsed = (performance.now() - previewStartedAt) % getLoopDurationMs(working.clips);
     updatePreviewTime(elapsed);
     previewFrame = requestAnimationFrame(tickPreview);
   };
   const startPreview = () => {
-    if (previewTimeMs >= working.durationMs) updatePreviewTime(0);
+    if (previewTimeMs >= getLoopDurationMs(working.clips)) updatePreviewTime(0);
     previewPlaying = true;
     previewStartedAt = performance.now() - previewTimeMs;
     previewToggle.textContent = 'Pause preview';
@@ -473,7 +545,7 @@ export function initializeEffectsStudio({ effects, getSections, getDefaults, get
       for (const clip of working.clips.filter((item) => item.group === laneInfo.index)) {
         const definition = effects.find(([id]) => id === clip.effect);
         const button = document.createElement('button');
-        button.type = 'button'; button.className = `effects-timeline-clip${clip.id === selectedId ? ' selected' : ''}`;
+        button.type = 'button'; button.className = `effects-timeline-clip${clip.id === selectedId ? ' selected' : ''}${pointerDrag?.kind === 'move' && pointerDrag.moved && pointerDrag.clipId === clip.id ? ' dragging-source' : ''}`;
         button.dataset.clipId = clip.id;
         button.style.left = `${clip.at * geometry.pxPerMs}px`;
         button.style.width = `${Math.max(8, (clip.endAt - clip.at) * geometry.pxPerMs)}px`;
@@ -486,8 +558,22 @@ export function initializeEffectsStudio({ effects, getSections, getDefaults, get
         button.append(start, title, end);
         lane.append(button);
       }
+      if (pointerDrag?.kind === 'move' && pointerDrag.moved && pointerDrag.targetLane && pointerDrag.targetGroup === laneInfo.index) {
+        const clip = clipById(pointerDrag.clipId);
+        if (clip) {
+          lane.classList.add('drop-target');
+          const indicator = document.createElement('span');
+          indicator.className = 'effects-drop-indicator';
+          indicator.style.left = `${clip.at * geometry.pxPerMs}px`;
+          indicator.dataset.time = formatTimecode(clip.at);
+          indicator.setAttribute('aria-hidden', 'true');
+          lane.append(indicator);
+        }
+      }
       row.append(label, lane); tracks.append(row);
     }
+    const trackHeight = Number.parseFloat(getComputedStyle(tracks.querySelector('.effects-track-lane')).height) || 60;
+    endHandle.style.setProperty('--effects-score-line-tail', `${-(lanes.length * trackHeight + 1)}px`);
     renderPlayhead();
     renderPreview();
   };
@@ -542,8 +628,13 @@ export function initializeEffectsStudio({ effects, getSections, getDefaults, get
     $('#effects-studio-property-time').value = formatTimecode(clip.at);
     $('#effects-studio-property-end-time').value = formatTimecode(clip.endAt);
     const cycleInterval = clip.rate > 0 ? Math.round(1000 / clip.rate) : 0;
-    $('#effects-studio-property-rate').value = String(cycleInterval);
+    const energyLevel = cycleInterval
+      ? Math.max(1, Math.min(6, Math.round(1 + (MAX_CYCLE_INTERVAL_MS - cycleInterval) / (MAX_CYCLE_INTERVAL_MS - MIN_CYCLE_INTERVAL_MS) * 5)))
+      : 0;
+    document.querySelectorAll('input[name="effects-studio-energy"]').forEach((input) => { input.checked = Number(input.value) === energyLevel; });
+    $('#effects-studio-property-energy-value').textContent = energyLevel ? `${energyLevel} · ${ENERGY_LABELS[energyLevel]}` : 'Steady';
     $('#effects-studio-property-rate-value').textContent = cycleInterval ? `${cycleInterval} ms · ${(cycleInterval / 1000).toFixed(2)} s` : 'Steady';
+    $('#effects-studio-property-steady').setAttribute('aria-pressed', String(cycleInterval === 0));
     updateSections();
     $('#effects-studio-property-section').value = clip.group === null ? 'all' : String(clip.group);
     updatePropertyPreview();
@@ -595,13 +686,31 @@ export function initializeEffectsStudio({ effects, getSections, getDefaults, get
       kind: handle?.dataset.dragKind || (rulerTrackNode ? 'playhead' : 'move'),
       clipId: clip?.id || null,
       startX: event.clientX,
+      startY: event.clientY,
       startPlayhead: previewTimeMs,
       startAt: clip?.at ?? 0,
       startEndAt: clip?.endAt ?? working.durationMs,
       startDuration: working.durationMs,
       startGroup: clip?.group ?? null,
+      moved: false,
+      targetLane: false,
+      targetGroup: clip?.group ?? null,
       pxPerMs: scoreGeometry().pxPerMs,
     };
+  };
+  const updateDragPreview = (event, clip, lane) => {
+    const effectName = effects.find(([id]) => id === clip.effect)?.[1] || clip.effect;
+    const laneName = lane?.closest('.effects-track')?.querySelector('.effects-track-label')?.textContent.trim();
+    dragPreview.hidden = false;
+    dragPreview.classList.toggle('is-drop-ready', Boolean(lane));
+    dragPreviewSwatch.style.backgroundColor = clip.screenColor;
+    dragPreviewLabel.textContent = effectName;
+    dragPreviewTarget.textContent = `${laneName ? `Drop in ${laneName}` : 'Drop on a section lane'} · ${formatTimecode(clip.at)}`;
+    const { width, height } = dragPreview.getBoundingClientRect();
+    const left = event.clientX + 16 + width > innerWidth ? event.clientX - width - 16 : event.clientX + 16;
+    const top = event.clientY + 16 + height > innerHeight ? event.clientY - height - 16 : event.clientY + 16;
+    dragPreview.style.left = `${Math.max(8, Math.min(innerWidth - width - 8, left))}px`;
+    dragPreview.style.top = `${Math.max(8, Math.min(innerHeight - height - 8, top))}px`;
   };
   const movePointerDrag = (event) => {
     if (!pointerDrag) return;
@@ -619,13 +728,22 @@ export function initializeEffectsStudio({ effects, getSections, getDefaults, get
       if (pointerDrag.kind === 'trim-start') clip.at = Math.max(0, Math.min(clip.endAt - MIN_CLIP_MS, snap(pointerDrag.startAt + delta)));
       else if (pointerDrag.kind === 'trim-end') clip.endAt = Math.min(Number.MAX_SAFE_INTEGER, Math.max(clip.at + MIN_CLIP_MS, snap(pointerDrag.startEndAt + delta)));
       else {
-        clip.at = Math.max(0, Math.min(Number.MAX_SAFE_INTEGER - (pointerDrag.startEndAt - pointerDrag.startAt), snap(pointerDrag.startAt + delta)));
-        clip.endAt = clip.at + pointerDrag.startEndAt - pointerDrag.startAt;
+        const durationMs = pointerDrag.startEndAt - pointerDrag.startAt;
+        const time = pointerDrag.startAt + (event.clientX - pointerDrag.startX) / pointerDrag.pxPerMs;
+        clip.at = snapClipStart({ time, durationMs, clipId: clip.id, clips: working.clips, playheadMs: previewTimeMs, pxPerMs: pointerDrag.pxPerMs, bypassSnapping: event.shiftKey });
+        clip.endAt = clip.at + durationMs;
       }
       working.durationMs = Math.max(working.durationMs, clip.endAt);
       if (pointerDrag.kind === 'move') {
         clip.at = Math.min(clip.at, working.durationMs - MIN_CLIP_MS);
         clip.endAt = clip.at + pointerDrag.startEndAt - pointerDrag.startAt;
+        if (Math.hypot(event.clientX - pointerDrag.startX, event.clientY - pointerDrag.startY) >= 4) {
+          pointerDrag.moved = true;
+          const lane = document.elementFromPoint(event.clientX, event.clientY)?.closest('.effects-track-lane') || null;
+          pointerDrag.targetLane = Boolean(lane);
+          pointerDrag.targetGroup = lane ? (lane.dataset.group === 'all' ? null : Number(lane.dataset.group)) : null;
+          updateDragPreview(event, clip, lane);
+        }
       }
     }
     renderTimeline();
@@ -642,6 +760,8 @@ export function initializeEffectsStudio({ effects, getSections, getDefaults, get
       }
     }
     pointerDrag = null;
+    dragPreview.hidden = true;
+    dragPreview.classList.remove('is-drop-ready');
     renderTimeline(); renderProperties();
   };
   const changeClipTime = (field, input) => {
@@ -705,13 +825,19 @@ export function initializeEffectsStudio({ effects, getSections, getDefaults, get
   });
   $('#effects-studio-property-time').addEventListener('change', (event) => changeClipTime('start', event.target));
   $('#effects-studio-property-end-time').addEventListener('change', (event) => changeClipTime('end', event.target));
-  $('#effects-studio-property-rate').addEventListener('change', (event) => {
-    const clip = clipById(selectedId), interval = Number(event.target.value);
-    if (clip && Number.isFinite(interval) && interval >= 0) {
-      const desiredRate = interval === 0 ? 0 : 1000 / Math.max(333, interval);
-      const maximum = maxRateForEffect(clip.effect, defaults().enhancedProtection);
-      clip.rate = Math.max(0, Math.min(3, maximum, desiredRate));
-    }
+  $('#effects-studio-property-energy-levels').addEventListener('change', (event) => {
+    const input = event.target.closest('input[name="effects-studio-energy"]');
+    const clip = clipById(selectedId), level = Number(input?.value);
+    if (!clip || !Number.isSafeInteger(level) || level < 1 || level > 6) return;
+    const interval = Math.round(MAX_CYCLE_INTERVAL_MS - (MAX_CYCLE_INTERVAL_MS - MIN_CYCLE_INTERVAL_MS) * (level - 1) / 5);
+    clip.rate = Math.min(1000 / interval, maxRateForEffect(clip.effect, defaults().enhancedProtection));
+    renderTimeline();
+    renderProperties();
+  });
+  $('#effects-studio-property-steady').addEventListener('click', () => {
+    const clip = clipById(selectedId);
+    if (!clip) return;
+    clip.rate = 0;
     renderTimeline();
     renderProperties();
   });
@@ -736,7 +862,7 @@ export function initializeEffectsStudio({ effects, getSections, getDefaults, get
     else startPreview();
   });
   $('#effects-studio-apply').addEventListener('click', () => {
-    try { onApply(compileEffectCues(working, defaults())); } catch (error) { tell(error.message); }
+    try { onApply(compileEffectCues(working, { ...defaults(), loop: true })); } catch (error) { tell(error.message); }
   });
   $('#open-effects-studio-from-library').addEventListener('click', () => $('[data-step="effects"]').click());
   const clearDropTargets = () => tracks.querySelectorAll('.drop-target').forEach((lane) => lane.classList.remove('drop-target'));
@@ -761,15 +887,20 @@ export function initializeEffectsStudio({ effects, getSections, getDefaults, get
   window.addEventListener('pointerup', finishPointerDrag);
   window.addEventListener('pointercancel', finishPointerDrag);
   const setZoom = (next, anchorX = timeline.clientWidth / 2) => {
-    const oldGeometry = scoreGeometry(), contentX = timeline.scrollLeft + anchorX - 120;
+    const oldGeometry = scoreGeometry(), contentX = timeline.scrollLeft + anchorX - TIMELINE_AXIS_OFFSET;
     const timeAtAnchor = contentX / oldGeometry.pxPerMs;
     zoom = Math.max(.25, Math.min(8, next));
     renderTimeline();
-    timeline.scrollLeft = Math.max(0, timeAtAnchor * scoreGeometry().pxPerMs + 120 - anchorX);
+    timeline.scrollLeft = Math.max(0, timeAtAnchor * scoreGeometry().pxPerMs + TIMELINE_AXIS_OFFSET - anchorX);
   };
   $('#effects-studio-zoom-in').addEventListener('click', () => setZoom(zoom * 1.25));
   $('#effects-studio-zoom-out').addEventListener('click', () => setZoom(zoom / 1.25));
-  $('#effects-studio-zoom-fit').addEventListener('click', () => setZoom(Math.max(.25, Math.min(8, (timeline.clientWidth - 150) / (working.durationMs / 1000 * 24))), 120));
+  $('#effects-studio-zoom-fit').addEventListener('click', () => setZoom(Math.max(.25, Math.min(8, (timeline.clientWidth - TIMELINE_AXIS_OFFSET - 30) / (working.durationMs / 1000 * 24))), TIMELINE_AXIS_OFFSET));
+  followButton.addEventListener('click', () => {
+    followPlayheadEnabled = !followPlayheadEnabled;
+    followButton.setAttribute('aria-pressed', String(followPlayheadEnabled));
+    if (followPlayheadEnabled) scrollToPlayhead();
+  });
   timeline.addEventListener('wheel', (event) => {
     if (event.shiftKey) { event.preventDefault(); timeline.scrollLeft += event.deltaY || event.deltaX; }
     else if (event.altKey) { event.preventDefault(); timeline.scrollTop += event.deltaY || event.deltaX; }

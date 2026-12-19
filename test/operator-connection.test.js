@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { classifyOperatorDisconnect, isCurrentOperatorSocket, operatorOriginsMatch, operatorReconnectDelay } from '../public/operator-connection.js';
+import { classifyOperatorDisconnect, getTransportAvailability, isCurrentOperatorSocket, operatorOriginsMatch, operatorReconnectDelay } from '../public/operator-connection.js';
 
 test('operator reconnect stops on an ended or unauthorized room and retries transient disconnects', () => {
   assert.equal(classifyOperatorDisconnect(1008), 'unavailable');
@@ -28,4 +28,25 @@ test('operator detects a room link created for a different browser origin', () =
   assert.equal(operatorOriginsMatch('https://show.example.test/join/123456', 'https://show.example.test'), true);
   assert.equal(operatorOriginsMatch('http://localhost:3000/join/123456', 'https://show.example.test'), false);
   assert.equal(operatorOriginsMatch('not a URL', 'https://show.example.test'), false);
+});
+
+test('transport controls follow authoritative state and connection readiness', () => {
+  assert.deepEqual(getTransportAvailability('idle', true), {
+    startDisabled: false, pauseDisabled: true, stopDisabled: true,
+  });
+  assert.deepEqual(getTransportAvailability('running', true), {
+    startDisabled: true, pauseDisabled: false, stopDisabled: false,
+  });
+  assert.deepEqual(getTransportAvailability('paused', true), {
+    startDisabled: false, pauseDisabled: true, stopDisabled: false,
+  });
+  assert.deepEqual(getTransportAvailability('running', false), {
+    startDisabled: true, pauseDisabled: true, stopDisabled: true,
+  });
+  assert.deepEqual(getTransportAvailability('running', true, true), {
+    startDisabled: true, pauseDisabled: true, stopDisabled: true,
+  });
+  assert.deepEqual(getTransportAvailability(undefined, true), {
+    startDisabled: true, pauseDisabled: true, stopDisabled: true,
+  });
 });

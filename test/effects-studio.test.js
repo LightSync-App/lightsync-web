@@ -1,9 +1,26 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { compileEffectCues, serializeEffect } from '../public/effects-studio.js';
+import { compileEffectCues, serializeEffect, snapClipStart } from '../public/effects-studio.js';
 import { sampleScreen, sampleTorch, showStateAt } from '../public/safety.js';
 
 const defaults = { screenColor: '#25c3e8', accentColor: '#a855f7', rate: 1.2 };
+
+test('Effects Studio move snapping aligns to clip edges and playhead, while Shift bypasses snapping', () => {
+  const clips = [
+    { id: 'moving', at: 100, endAt: 1100 },
+    { id: 'target', at: 3000, endAt: 4500 },
+  ];
+  const options = { durationMs: 1000, clipId: 'moving', clips, playheadMs: 6000, pxPerMs: 0.1 };
+
+  assert.equal(snapClipStart({ ...options, time: 2940 }), 3000, 'clip start aligns to another clip start');
+  assert.equal(snapClipStart({ ...options, time: 2040 }), 2000, 'clip end aligns to another clip start');
+  assert.equal(snapClipStart({ ...options, time: 3506 }), 3500, 'clip end aligns to another clip end');
+  assert.equal(snapClipStart({ ...options, time: 4990 }), 5000, 'clip end aligns to the playhead');
+  assert.equal(snapClipStart({ ...options, time: 1549 }), 1500, '100 ms grid remains the fallback');
+  assert.equal(snapClipStart({ ...options, time: 2040, bypassSnapping: true }), 2040, 'Shift bypasses both edge and grid snapping');
+  assert.equal(snapClipStart({ ...options, time: 1549, bypassSnapping: true }), 1549, 'Shift preserves the unsnapped position');
+  assert.equal(snapClipStart({ ...options, clips: [{ id: 'moving', at: 1100, endAt: 2100 }], time: 2040 }), 2000, 'the moving clip does not snap to itself');
+});
 
 test('Effects Studio compiles timeline cues into the existing show-plan cue contract', () => {
   const plan = compileEffectCues({ durationSeconds: 30, cues: [
@@ -59,11 +76,12 @@ test('Effects Studio marks saved clip plans as looping and exports portable JSON
   ] };
   const plan = compileEffectCues(effect, { ...defaults, loop: true });
   assert.equal(plan.loop, true);
+  assert.equal(plan.durationMs, 8_500, 'loop restarts 500 ms after the final clip, not at the empty timeline tail');
   const exported = JSON.parse(serializeEffect(effect));
   assert.deepEqual(exported, {
     format: 'lightsync-effect-v1',
     name: 'Warm welcome',
-    durationMs: 20_000,
+    durationMs: 8_500,
     loop: true,
     clips: [{ at: 0, endAt: 8_000, effect: 'pulse', rate: 1.2, screenColor: '#ff315a', accentColor: '#ffd21f', group: null }],
   });
