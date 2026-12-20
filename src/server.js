@@ -601,6 +601,9 @@ app.delete('/api/account/shows/:id', async (req, reply) => {
   for (const room of rooms.values()) if (room.ownerSub === account.sub && room.savedShowId === req.params.id) room.savedShowId = null;
   return { ok: true };
 });
+app.get('/google7e1c7f5c74fd1ae2.html', async (_req, reply) => {
+  return reply.type('text/html; charset=utf-8').send(await fs.readFile(path.join(publicDir, 'google7e1c7f5c74fd1ae2.html')));
+});
 app.get('/assets/managed-auth.js', async (_req, reply) => {
   reply.header('Cache-Control', 'no-store');
   return reply.type('text/javascript; charset=utf-8').send(await fs.readFile(path.join(root, 'dist', 'managed-auth.js')));

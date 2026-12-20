@@ -64,6 +64,19 @@ async function create(base, name, sub = 'test-managed-subject', origin = base, o
   const data = await res.json(); assert.equal(res.status, 200); return data;
 }
 
+test('Google Search Console verification is public without exposing other files', async (t) => {
+  const port=await freePort(),base=`http://127.0.0.1:${port}`;
+  const child=spawn(process.execPath,['src/server.js'],{env:{...process.env,HOST:'127.0.0.1',PORT:String(port),PUBLIC_BASE_URL:base,NODE_ENV:'test'},stdio:'ignore'});
+  t.after(()=>child.kill());await waitForServer(base,child);
+  const verification=await fetch(`${base}/google7e1c7f5c74fd1ae2.html`);
+  assert.equal(verification.status,200);
+  assert.equal(verification.headers.get('content-type'),'text/html; charset=utf-8');
+  assert.equal(await verification.text(),'google-site-verification: google7e1c7f5c74fd1ae2.html');
+  assert.equal(verification.headers.get('x-content-type-options'),'nosniff');
+  assert.equal((await fetch(`${base}/src/server.js`)).status,404);
+  assert.equal((await fetch(`${base}/api/operator/state`)).status,401);
+});
+
 test('Managed Auth protects room creation and proxies same-origin auth requests', async (t) => {
   const port=await freePort(),base=`http://127.0.0.1:${port}`;
   const child=spawn(process.execPath,['src/server.js'],{env:{...process.env,HOST:'127.0.0.1',PORT:String(port),PUBLIC_BASE_URL:base,NODE_ENV:'test',GOOGLE_CLIENT_ID:'',GOOGLE_CLIENT_SECRET:'',GOOGLE_CALLBACK_URL:''},stdio:'ignore'});
