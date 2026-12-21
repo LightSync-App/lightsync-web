@@ -1,7 +1,7 @@
 import { createTorchGovernor, sampleScreen, sampleTorch, showStateAt } from '/assets/safety.js';
 import { createTorchActuator } from '/assets/torch-actuator.js';
 import { createAudienceStateGate, dispatchAudienceStateMessage } from '/assets/audience-state-gate.js';
-import { canAudienceOutput, createAudienceLifecycle } from '/assets/audience-lifecycle.js';
+import { bindHoldToConfirm, canAudienceOutput, canReturnToAudienceRoom, completeAudienceDeparture, createAudienceLifecycle, createHoldToConfirm } from '/assets/audience-lifecycle.js';
 import { createClockProbeId, createClockProbeTracker, medianClockEstimate } from '/assets/clock-sync.js';
 import { reconnectDelay } from '/assets/reconnect-policy.js';
 import { initTabPill, setButtonProgress } from '/assets/ui-motion.js';
@@ -11,6 +11,13 @@ let socket=null,reconnectTimer=null,state=null,entered=false,confirmed=false,soc
 const governor=createTorchGovernor(),storageKey=`crowdsync.sync.${roomCode}`;
 const clockProbeTracker=createClockProbeTracker(),backgroundRoomProbeOwner={};
 const audienceLifecycle=createAudienceLifecycle();
+const LEAVE_HOLD_DURATION_MS=1200;
+const leaveHold=createHoldToConfirm({
+  durationMs:LEAVE_HOLD_DURATION_MS,
+  onProgress:updateLeaveProgress,
+  onCancel:()=>{$('#leave-status').textContent='Leave canceled. Your participation is unchanged.'},
+  onConfirm:confirmParticipantLeave,
+});
 let activeClockConnectionId=0,backgroundRoomProbeId='',backgroundRoomProbeTimeout=0,roomLookupRequest=0;
 let reconnectAttempts=0,reconnectStableTimer=0,welcomeTimeout=0;
 let stateGate=createAudienceStateGate(roomCode,'');
@@ -23,17 +30,23 @@ try{liveGuideDismissed=sessionStorage.getItem(`${storageKey}.guide-dismissed`)==
 function displayLifecycle(previous,next){
   document.body.dataset.audiencePhase=next.phase.toLowerCase();
   document.body.dataset.finishReason=next.finishReason||'';
-  const finished=next.phase==='FINISHED'&&next.finishReason!=='participant-left'&&next.finishReason!=='page-closed';
+  const finished=next.phase==='FINISHED'&&next.finishReason!=='page-closed';
   $('#finished-panel').classList.toggle('hidden',!finished);
   if(finished){
     const unavailable=next.finishReason==='unavailable';
-    $('#finished-title').textContent=unavailable?'Show unavailable':'Show ended';
-    $('#finished-message').textContent=unavailable?'This room cannot be reached. Check the code or your connection.':'The controller ended this room. Your light is off.';
-    $('#finished-retry').classList.toggle('hidden',!unavailable);
+    const participantLeft=next.finishReason==='participant-left';
+    $('#finished-title').textContent=participantLeft?'You left the show':unavailable?'Show unavailable':'Show ended';
+    $('#finished-message').textContent=participantLeft
+      ?'Your light is off. You can return to this room and join again if it is still open.'
+      :unavailable?'This room cannot be reached. Check the code or your connection.':'The controller ended this room. Your light is off.';
+    $('#finished-retry').textContent=participantLeft?'Return to room':'Try again';
+    $('#finished-retry').classList.toggle('hidden',participantLeft?!roomAvailable:!unavailable);
+    if(participantLeft)$('#leave-status').textContent='You left the show. Your light is off. Return to the room if you want to rejoin.';
   }
   if(next.phase==='JOINING'&&entered)$('#show-state').textContent=syncReadinessMessage();
   else if(next.phase==='STANDBY'&&confirmed)$('#show-state').textContent=state?.status==='paused'?'Show paused':'Synced — waiting for the show';
   else if(next.phase==='PERFORMING'&&confirmed)$('#show-state').textContent='Show is live';
+  else if(next.phase==='FINISHED')$('#show-state').textContent=next.finishReason==='participant-left'?'You left the show':'Show ended';
   if(previous.phase==='PERFORMING'&&next.phase!=='PERFORMING'){
     cancelAnimationFrame(frame);frame=0;turnOutputOff();
   }else if(previous.phase!=='PERFORMING'&&next.phase==='PERFORMING')animate();
@@ -43,6 +56,22 @@ function updateLifecycle(){
   const next=audienceLifecycle.update({connected:socketReady,synchronized:roomClockReady,joined:confirmed,roomStatus:state?.status??null});
   displayLifecycle(previous,next);
   return next;
+}
+function updateLeaveProgress(value){
+  const progress=$('#leave-progress');
+  progress.value=value;
+  progress.hidden=!leaveHold.active;
+  progress.setAttribute('aria-valuetext',value===50?'Halfway':value===100?'Confirmed':leaveHold.active?'Hold to leave':'Canceled');
+  if(value===0)$('#leave-status').textContent='Hold to leave. Release early to cancel.';
+  else if(value===50)$('#leave-status').textContent='Halfway through leave confirmation. Keep holding.';
+  else $('#leave-status').textContent='Leave confirmed. Turning your light off.';
+}
+function confirmParticipantLeave(){
+  if(!entered)return;
+  completeAudienceDeparture(turnOutputOff,()=>{
+    try{sessionStorage.removeItem(`${storageKey}.reconnect`)}catch{}
+    finishParticipation('participant-left');
+  });
 }
 function clearParticipationWork(){
   clearTimeout(toastTimer);toastTimer=0;toastNode.classList.remove('show');
@@ -56,18 +85,21 @@ function clearParticipationWork(){
   clockProbeTracker.endConnection(activeClockConnectionId);
 }
 function finishParticipation(reason){
-  const previous=audienceLifecycle.current;
+  const previous=audienceLifecycle.current,wasEntered=entered;
+  if(previous.phase==='FINISHED')return;
+  leaveHold.cancel();turnOutputOff();
   const next=audienceLifecycle.finish(reason);
-  if(next===previous)return;
   roomLookupRequest++;
   showEnded=reason!=='participant-left'&&reason!=='page-closed';
   entered=false;confirmed=false;socketReady=false;roomClockReady=false;joinPending=false;
   initialGroupConfirmed=false;groupUpdatePending=false;audienceGroupIndex=null;selectedGroupIndex=null;
-  joinAttemptId++;clearParticipationWork();clearLiveAudioState();stopTorch();outputMode=null;updateLightControl();
+  joinAttemptId++;clearParticipationWork();clearLiveAudioState();stopTorch();outputMode=null;updateLightControl();selectShowTab(false);
+  if(reason==='participant-left')$('#effect-name').textContent='Light is off';
   updateScreenWakeLock();$('#live-guide').classList.add('hidden');$('#audience-tabs').classList.add('hidden');
   $('#leave').hidden=true;$('#audience-controls')?.classList.toggle('hidden',reason==='participant-left'||reason==='page-closed'||showEnded);
   const oldSocket=socket;socket=null;oldSocket?.close();
   displayLifecycle(previous,next);
+  if(reason==='participant-left'&&wasEntered)$('#finished-title').focus();
 }
 function toast(message){toastNode.textContent=message;toastNode.classList.add('show');clearTimeout(toastTimer);toastTimer=setTimeout(()=>toastNode.classList.remove('show'),3600)}
 function setConnection(status){const connected=status===true,labels={ended:'SHOW ENDED',full:'SHOW FULL',unavailable:'UNAVAILABLE'};connection.textContent=labels[status]||(connected?'CONNECTED':entered?'RECONNECTING':'NOT CONNECTED');connection.classList.toggle('online',connected);connection.classList.toggle('offline',!connected&&status===false);connection.classList.toggle('ended',status==='ended');connection.classList.toggle('full',status==='full');connection.classList.toggle('unavailable',status==='unavailable');}
@@ -141,8 +173,8 @@ function render(next){
   $('#output').style.setProperty('--audience-light-color',screenColorForFrame(currentServerTime()));
   $('#show-name').textContent=state.name;$('#show-code').textContent=state.id;
   const phase=updateLifecycle().phase;
-  if(entered&&!confirmed){joinGate.classList.add('hidden');$('#leave').hidden=false;$('#leave').textContent='Cancel';updateSyncControls()}
-  if(confirmed){joinGate.classList.add('hidden');$('#leave').hidden=false;$('#leave').textContent='Leave';$('#audience-tabs').classList.remove('hidden');selectShowTab($('#settings-tab').getAttribute('aria-selected')==='true')}else if(!entered)$('#leave').hidden=true;
+  if(entered&&!confirmed){joinGate.classList.add('hidden');$('#leave').hidden=false;$('#leave').textContent='Hold to leave';updateSyncControls()}
+  if(confirmed){joinGate.classList.add('hidden');$('#leave').hidden=false;$('#leave').textContent='Hold to leave';$('#audience-tabs').classList.remove('hidden');selectShowTab($('#settings-tab').getAttribute('aria-selected')==='true')}else if(!entered)$('#leave').hidden=true;
   $('#show-state').textContent=phase==='FINISHED'?(audienceLifecycle.current.finishReason==='participant-left'?'You left the show':'Show ended')
     :phase==='PERFORMING'?'Show is live'
       :phase==='STANDBY'?(state.status==='paused'?'Show paused':'Synced — waiting for the show')
@@ -204,7 +236,7 @@ async function loadRoom(){
       finishParticipation('unavailable');$('#finished-message').textContent='The room could not be verified. Ask the controller for a new code.';setConnection('unavailable');return;
     }
     stateGate=createAudienceStateGate(roomCode,data.room.instance,{epoch:data.room.epoch,sequence:data.room.sequence});
-    roomAvailable=true;$('#audience-controls').classList.remove('hidden');joinGate.classList.remove('hidden');$('#join').disabled=!$('#consent').checked;
+    roomAvailable=true;$('#leave-status').textContent='';$('#audience-controls').classList.remove('hidden');joinGate.classList.remove('hidden');$('#join').disabled=!$('#consent').checked;
     $('#show-name').textContent=data.room.name;$('#show-code').textContent=data.room.id;setConnection(false);
   }catch{
     if(request!==roomLookupRequest)return;
@@ -225,7 +257,7 @@ function connect(){
     }else if(msg.type==='controller-pong'){
       receiveControllerSample(msg)
     }else if(msg.type==='joined'){
-      const accepted=dispatchAudienceStateMessage(msg,stateGate,message=>{confirmed=true;initialGroupConfirmed=true;joinPending=false;audienceGroupIndex=Number.isSafeInteger(msg.groupIndex)?msg.groupIndex:null;selectedGroupIndex=audienceGroupIndex;audienceIndex=message.state.audience-1},render);if(!accepted)return;try{if(typeof msg.reconnectToken==='string')sessionStorage.setItem(`${storageKey}.reconnect`,msg.reconnectToken)}catch{}$('#leave').hidden=false;$('#leave').textContent='Leave';
+      const accepted=dispatchAudienceStateMessage(msg,stateGate,message=>{confirmed=true;initialGroupConfirmed=true;joinPending=false;audienceGroupIndex=Number.isSafeInteger(msg.groupIndex)?msg.groupIndex:null;selectedGroupIndex=audienceGroupIndex;audienceIndex=message.state.audience-1},render);if(!accepted)return;try{if(typeof msg.reconnectToken==='string')sessionStorage.setItem(`${storageKey}.reconnect`,msg.reconnectToken)}catch{}$('#leave').hidden=false;$('#leave').textContent='Hold to leave';
     }else if(msg.type==='group-updated'){
       if(!confirmed||!Number.isSafeInteger(msg.groupIndex)||!state?.groups?.some(group=>group.index===msg.groupIndex))return;
       audienceGroupIndex=msg.groupIndex;selectedGroupIndex=msg.groupIndex;groupUpdatePending=false;
@@ -258,26 +290,27 @@ function connect(){
   socket.addEventListener('close',event=>{if(socket!==event.target)return;socketReady=false;groupUpdatePending=false;setButtonProgress($('#confirm-settings-section'),false);if(confirmed)selectedGroupIndex=audienceGroupIndex;clockProbeTracker.endConnection(activeClockConnectionId);roomClockReady=false;joinPending=false;clearTimeout(welcomeTimeout);welcomeTimeout=0;clearTimeout(reconnectStableTimer);reconnectStableTimer=0;clearTimeout(clockProbeTimer);clockProbeTimer=0;clockProbe=null;clearInterval(backgroundProbeTimer);backgroundProbeTimer=0;clearTimeout(backgroundRoomProbeTimeout);backgroundRoomProbeTimeout=0;backgroundRoomProbeId='';backgroundControllerProbe=null;clearLiveAudioState();if(event.code===1008){finishParticipation('unavailable');$('#finished-message').textContent=event.reason==='Room full'?'This show has reached its participant limit.':'This room has ended or is no longer available.';$('#effect-name').textContent=event.reason||'This room has ended or reached capacity';setConnection(event.reason==='Room full'?'full':'unavailable')}else{updateLifecycle();turnOutputOff();setConnection(showEnded?'ended':false)}updateSectionControls();updateClockReadout(showEnded?'This room has closed.':'Reconnecting to room clock…');if(entered&&!showEnded)scheduleAudienceReconnect()});
   socket.addEventListener('error',event=>{if(socket===event.target)socket.close()});
 }
-$('#consent').addEventListener('change',event=>$('#join').disabled=!event.target.checked||!roomAvailable||showEnded);$('#join').addEventListener('click',()=>{if(!$('#consent').checked||!roomAvailable||showEnded)return;if(audienceLifecycle.current.phase==='FINISHED'){const previous=audienceLifecycle.current;displayLifecycle(previous,audienceLifecycle.reset())}joinGate.classList.add('hidden');$('#output-choice-gate').classList.remove('hidden')});$('#decline-consent').addEventListener('click',()=>{joinGate.classList.add('hidden');$('#declined-gate').classList.remove('hidden')});$('#change-decision').addEventListener('click',()=>{$('#declined-gate').classList.add('hidden');joinGate.classList.remove('hidden')});$('#back-to-consent').addEventListener('click',()=>{$('#output-choice-gate').classList.add('hidden');joinGate.classList.remove('hidden')});$('#confirm-audience-section').addEventListener('click',()=>{if(!state?.groups?.some(group=>group.index===selectedGroupIndex))return;initialGroupConfirmed=true;updateSyncControls()});$('#confirm-settings-section').addEventListener('click',()=>{if(!confirmed||!socketReady||groupUpdatePending||!state?.groups?.some(group=>group.index===selectedGroupIndex)||selectedGroupIndex===audienceGroupIndex)return;groupUpdatePending=true;updateSectionControls();if(!send({type:'set-group',groupIndex:selectedGroupIndex})){groupUpdatePending=false;selectedGroupIndex=audienceGroupIndex;setButtonProgress($('#confirm-settings-section'),false);updateSectionControls();toast('Connection lost. Reconnecting before changing your section.')}});$('#confirm-settings-section').addEventListener('click',()=>{if(confirmed&&socketReady&&!groupUpdatePending&&state?.groups?.some(group=>group.index===selectedGroupIndex)&&selectedGroupIndex!==audienceGroupIndex)setButtonProgress($('#confirm-settings-section'),true)},true);async function beginJoining(mode){if(!roomAvailable||showEnded||entered)return;if(audienceLifecycle.current.phase==='FINISHED'){const previous=audienceLifecycle.current;displayLifecycle(previous,audienceLifecycle.reset())}$('#audience-controls').classList.remove('hidden');const attempt=++joinAttemptId;$('#output-choice-gate').classList.add('hidden');entered=true;outputMode=mode;locallyStopped=false;$('#leave').hidden=false;$('#leave').textContent='Cancel';$('#show-state').textContent='Aligning in the background';updateLifecycle();if(mode==='screen')selectScreen();else await enableTorch();if(!entered||joinAttemptId!==attempt)return;connect()}$('#join-screen').addEventListener('click',()=>{void beginJoining('screen')});$('#join-torch').addEventListener('click',()=>{void beginJoining('torch')});
+$('#consent').addEventListener('change',event=>$('#join').disabled=!event.target.checked||!roomAvailable||showEnded);$('#join').addEventListener('click',()=>{if(!$('#consent').checked||!roomAvailable||showEnded)return;if(audienceLifecycle.current.phase==='FINISHED'){const previous=audienceLifecycle.current;displayLifecycle(previous,audienceLifecycle.reset())}joinGate.classList.add('hidden');$('#output-choice-gate').classList.remove('hidden')});$('#decline-consent').addEventListener('click',()=>{joinGate.classList.add('hidden');$('#declined-gate').classList.remove('hidden')});$('#change-decision').addEventListener('click',()=>{$('#declined-gate').classList.add('hidden');joinGate.classList.remove('hidden')});$('#back-to-consent').addEventListener('click',()=>{$('#output-choice-gate').classList.add('hidden');joinGate.classList.remove('hidden')});$('#confirm-audience-section').addEventListener('click',()=>{if(!state?.groups?.some(group=>group.index===selectedGroupIndex))return;initialGroupConfirmed=true;updateSyncControls()});$('#confirm-settings-section').addEventListener('click',()=>{if(!confirmed||!socketReady||groupUpdatePending||!state?.groups?.some(group=>group.index===selectedGroupIndex)||selectedGroupIndex===audienceGroupIndex)return;groupUpdatePending=true;updateSectionControls();if(!send({type:'set-group',groupIndex:selectedGroupIndex})){groupUpdatePending=false;selectedGroupIndex=audienceGroupIndex;setButtonProgress($('#confirm-settings-section'),false);updateSectionControls();toast('Connection lost. Reconnecting before changing your section.')}});$('#confirm-settings-section').addEventListener('click',()=>{if(confirmed&&socketReady&&!groupUpdatePending&&state?.groups?.some(group=>group.index===selectedGroupIndex)&&selectedGroupIndex!==audienceGroupIndex)setButtonProgress($('#confirm-settings-section'),true)},true);async function beginJoining(mode){if(!roomAvailable||showEnded||entered)return;if(audienceLifecycle.current.phase==='FINISHED'){const previous=audienceLifecycle.current;displayLifecycle(previous,audienceLifecycle.reset())}$('#audience-controls').classList.remove('hidden');const attempt=++joinAttemptId;$('#output-choice-gate').classList.add('hidden');entered=true;outputMode=mode;locallyStopped=false;$('#leave-status').textContent='';$('#leave').hidden=false;$('#leave').textContent='Hold to leave';$('#show-state').textContent='Aligning in the background';updateLifecycle();if(mode==='screen')selectScreen();else await enableTorch();if(!entered||joinAttemptId!==attempt)return;connect()}$('#join-screen').addEventListener('click',()=>{void beginJoining('screen')});$('#join-torch').addEventListener('click',()=>{void beginJoining('torch')});
 $('#torch').addEventListener('click',toggleLight);$('#mode-screen').addEventListener('click',selectScreen);$('#mode-torch').addEventListener('click',selectTorchMode);$('#show-tab').addEventListener('click',()=>selectShowTab(false));$('#settings-tab').addEventListener('click',()=>selectShowTab(true));$('#audience-tabs').addEventListener('keydown',event=>{const tabs=[...$('#audience-tabs').querySelectorAll('[role=tab]')],current=tabs.indexOf(event.target);if(current<0||!['ArrowLeft','ArrowRight','Home','End'].includes(event.key))return;event.preventDefault();const next=event.key==='Home'?0:event.key==='End'?tabs.length-1:(current+(event.key==='ArrowRight'?1:-1)+tabs.length)%tabs.length;tabs[next].focus();selectShowTab(next===1)});
 $('#dismiss-guide').addEventListener('click',dismissLiveGuide);$('#guide-settings').addEventListener('click',()=>{dismissLiveGuide();selectShowTab(true)});
 
-$('#leave').addEventListener('click',()=>{
-  if(!entered)return;
-  finishParticipation('participant-left');$('#leave').textContent='Leave';selectShowTab(false);
-  joinGate.classList.remove('hidden');$('#output-choice-gate').classList.add('hidden');$('#declined-gate').classList.add('hidden');
-  $('#consent').checked=false;$('#join').disabled=true;
-  try{sessionStorage.removeItem(`${storageKey}.reconnect`)}catch{}
-  $('#show-state').textContent='You left the show';$('#effect-name').textContent='Light is off';
-});
-$('#finished-retry').addEventListener('click',()=>{
-  if(audienceLifecycle.current.finishReason!=='unavailable')return;
+const leaveButton=$('#leave');
+bindHoldToConfirm(leaveButton,leaveHold,{canStart:()=>entered,windowTarget:window});
+function returnToRoom(){
+  const reason=audienceLifecycle.current.finishReason;
+  if(!canReturnToAudienceRoom(reason,roomAvailable))return;
   const previous=audienceLifecycle.current;displayLifecycle(previous,audienceLifecycle.reset());
-  $('#finished-retry').classList.add('hidden');showEnded=false;roomAvailable=false;void loadRoom();
-});
+  showEnded=false;roomAvailable=false;$('#audience-controls').classList.remove('hidden');
+  $('#leave').hidden=true;$('#consent').checked=false;$('#join').disabled=true;
+  $('#join-gate').classList.add('hidden');selectShowTab(false);
+  $('#show-state').textContent='Checking whether this room is still open';
+  $('#leave-status').textContent=reason==='participant-left'?'Checking whether the room is still open.':'';
+  void loadRoom();
+}
+$('#finished-retry').addEventListener('click',returnToRoom);
 
 updateLifecycle();void loadRoom();
-document.addEventListener('visibilitychange',()=>{if(document.hidden){governor(false,performance.now(),state?.enhancedProtection??true);setTorch(false)}else if(entered&&socket?.readyState===WebSocket.OPEN){if(!confirmed)startClockProbe();else sendBackgroundControllerPing()}maintainBackgroundProbe();animate();updateScreenWakeLock()});
+document.addEventListener('visibilitychange',()=>{if(document.hidden){leaveHold.cancel();governor(false,performance.now(),state?.enhancedProtection??true);setTorch(false)}else if(entered&&socket?.readyState===WebSocket.OPEN){if(!confirmed)startClockProbe();else sendBackgroundControllerPing()}maintainBackgroundProbe();animate();updateScreenWakeLock()});
 window.addEventListener('pagehide',()=>finishParticipation('page-closed'));
 window.addEventListener('pageshow',event=>{if(!event.persisted||audienceLifecycle.current.finishReason!=='page-closed')return;const previous=audienceLifecycle.current;displayLifecycle(previous,audienceLifecycle.reset());showEnded=false;$('#audience-controls').classList.remove('hidden');joinGate.classList.remove('hidden');$('#consent').checked=false;$('#join').disabled=!roomAvailable;$('#show-state').textContent='Waiting to join'});
 window.addEventListener('crowdsync:immersion',event=>{if(event.detail?.active===false)stopTorch();updateSyncControls();updateScreenWakeLock();animate()});

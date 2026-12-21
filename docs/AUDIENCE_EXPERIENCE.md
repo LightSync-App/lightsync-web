@@ -7,13 +7,17 @@ The audience page uses four client phases. The server protocol remains authorita
 | JOINING | Room lookup, consent/output/section choice, admission, lost connection, or clock re-alignment | All output is off. Admission and resumed output wait for at least three valid room-clock samples from the current socket generation. |
 | STANDBY | Participant is admitted, the current socket and clock are ready, and the room is idle or paused | Output is off. A pause preserves the torch track so a later valid resume does not need another permission gesture. |
 | PERFORMING | Participant is admitted and synchronized on the current connection, and the authoritative room is running | Existing screen and torch samplers evaluate room-clock cues locally. Output still requires the page to be visible, immersive mode to be active, local opt-in, and applicable room output to be enabled. |
-| FINISHED | Operator ends or closes the room, the room is unavailable, the participant leaves, or the page closes | Output is shut down, pending torch permission is invalidated, the torch track is stopped, and transient animation, clock, reconnect, and toast timers are cleared. This participation cannot resume from stale messages. A participant who left can explicitly begin a new consent and join flow. |
+| FINISHED | Operator ends or closes the room, the room is unavailable, the participant leaves, or the page closes | Output is shut down, pending torch permission is invalidated, the torch track is stopped, and transient animation, clock, reconnect, toast, and hold-confirmation work is cleared. This participation cannot resume from stale messages. A participant who leaves sees a completion panel and can return through a fresh room check, consent, and output choice. |
 
 ## Joining, sync, and reconnect
 
 The six-digit room lookup is checked before consent can continue. Expired or unavailable rooms are reported in the page; a temporary lookup network failure has an explicit retry. The photosensitivity notice, Terms of Use, Privacy Policy, local output choice, and optional section selection remain part of joining.
 
 A connected WebSocket is not treated as synchronization readiness. The client accepts room snapshots only through the room/instance/epoch/sequence gate, and waits for three valid room-clock samples before sending admission confirmation. A temporary disconnect moves the client to JOINING, cancels current clock work, and immediately requests output off. Reconnect uses bounded backoff and a fresh socket generation; output remains off until fresh clock samples arrive. The room itself is not ended by a temporary client disconnect.
+
+## Leaving and rejoining
+
+The Leave control requires a 1.2-second hold using pointer/touch or Space/Enter. Releasing early, pointer cancellation/exit, keyboard release, focus loss, or hiding/leaving the page cancels the hold; a progress bar and polite status text announce instruction and progress. On confirmation, output is requested off before participation teardown and the reconnect token is cleared. The participant sees a clear completion panel. “Return to room” is offered when the last room lookup succeeded, and activating it performs a fresh room lookup before exposing the consent and output-choice flow again.
 
 ## Output, permissions, and shutdown
 

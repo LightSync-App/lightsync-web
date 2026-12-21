@@ -385,6 +385,24 @@ body.audience-page.screen-light-on .torch-audience-orb {
   margin-left: auto;
 }
 
+.audience-page .leave-control {
+  display: flex;
+  min-width: 100px;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 4px;
+}
+
+.audience-page .leave-progress {
+  display: block;
+  width: 100%;
+  height: 4px;
+  margin: 0;
+  accent-color: var(--aud-accent);
+}
+
+.audience-page .leave-progress[hidden] { display: none; }
+
 .audience-page .audience-light-toggle {
   display: inline-grid;
   width: 48px;
@@ -407,7 +425,10 @@ body.audience-page.screen-light-on .torch-audience-orb {
 }
 
 .audience-page #leave {
-  padding: 0 17px;
+  min-width: 100px;
+  min-height: 44px;
+  padding: 0 10px;
+  white-space: nowrap;
 }
 
 .audience-page .audience-group-picker {
@@ -636,7 +657,8 @@ body.audience-page[data-audience-phase="performing"] .torch-audience-orb { opaci
   .audience-page .audience-state { font-size: 13px; }
   .audience-page .audience-controls .muted { font-size: 11px; }
   .audience-page .audience-buttons { gap: 8px; }
-  .audience-page #leave { min-width: 68px; padding-inline: 12px; }
+  .audience-page .leave-control { min-width: 88px; }
+  .audience-page #leave { min-width: 88px; padding-inline: 6px; font-size: 11px; }
   .audience-page .audience-settings { inset: 68px 12px 88px; padding: 8px; }
   .audience-page .settings-card { padding: 16px 0; }
   .audience-page .settings-option { align-items: flex-start; flex-direction: column; gap: 12px; }
