@@ -1,7 +1,6 @@
 const gate = document.querySelector('#immersive-gate');
 const enterButton = document.querySelector('#immersive-enter');
 const supportNote = document.querySelector('#immersive-support-note');
-const fullscreenToggle = document.querySelector('#immersive-toggle');
 const themeButtons = [document.querySelector('#audience-theme-dark'), document.querySelector('#audience-theme-light')];
 const THEME_KEY = 'crowdsync.audience.theme.v1';
 let controlsTimer = 0;
@@ -15,7 +14,7 @@ function setTheme(theme) {
   try { localStorage.setItem(THEME_KEY, theme); } catch {}
   themeButtons.forEach((button, index) => button?.setAttribute('aria-pressed', String((index === 0 ? 'dark' : 'light') === theme)));
   const meta = document.querySelector('meta[name="theme-color"]');
-  if (meta) meta.content = theme === 'light' ? '#f3f2f8' : '#090a11';
+  if (meta) meta.content = theme === 'light' ? '#f3f5f1' : '#0a0d0c';
 }
 try { setTheme(localStorage.getItem(THEME_KEY) === 'light' ? 'light' : 'dark'); } catch { setTheme('dark'); }
 themeButtons[0]?.addEventListener('click', () => setTheme('dark'));
@@ -32,10 +31,6 @@ function isFullscreen() {
 function notifyImmersion({ reveal = true } = {}) {
   window.crowdImmersionActive = isFullscreen();
   document.body.classList.toggle('immersive-active', window.crowdImmersionActive);
-  const showState = document.querySelector('#show-state')?.textContent?.trim().toLowerCase() || '';
-  const joined = showState.startsWith('synced') || showState === 'show is live' || showState === 'show paused';
-  fullscreenToggle?.classList.toggle('hidden', !joined);
-  if (fullscreenToggle) { const active = !!document.fullscreenElement || document.body.classList.contains('immersive-pseudo'); fullscreenToggle.textContent = active ? 'Exit full screen' : 'Full screen'; fullscreenToggle.setAttribute('aria-label', active ? 'Exit full screen' : 'Enter full screen'); }
   if (window.crowdImmersionActive) {
     gate.classList.add('hidden');
     if (reveal) revealControls();
@@ -83,15 +78,6 @@ async function enterImmersive() {
 }
 
 enterButton.addEventListener('click', () => { void enterImmersive(); });
-async function exitImmersive() {
-  if (document.body.classList.contains('immersive-pseudo')) document.body.classList.remove('immersive-pseudo');
-  if (document.fullscreenElement) { try { await document.exitFullscreen(); } catch {} }
-  notifyImmersion();
-}
-fullscreenToggle?.addEventListener('click', () => {
-  if (document.fullscreenElement || document.body.classList.contains('immersive-pseudo')) void exitImmersive();
-  else void enterImmersive();
-});
 document.addEventListener('fullscreenchange', updateGate);
 document.addEventListener('pointerdown', (event) => {
   if (!window.crowdImmersionActive || gate.contains(event.target)) return;

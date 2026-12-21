@@ -1,33 +1,41 @@
 <!doctype html>
+<!--
+THESIS: A participant is part of the room's live signal, not a dashboard; consent, readiness, light, and exit stay unmistakable.
+OWN-WORLD: A quiet, matte stage in near-black with one pale-mint interface accent; show colors belong to the live output, never decorative chrome.
+STORY: Join with informed consent, choose a light and section, wait for the room clock, participate only while the authoritative room is running, and leave with output off.
+FIRST VIEWPORT: Brand and connection at the top, the live stage in the center, the current state at the bottom, and the consent or local-light action within thumb reach.
+FORM: Mobile-first live-stage composition; the brief's four explicit lifecycle states replace card-based dashboard staging.
+-->
 <html lang="en">
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-  <meta name="theme-color" content="#090a11">
+  <meta name="theme-color" content="#0a0d0c">
   <title>Join LightSync</title>
   <link rel="icon" href="/favicon.svg" type="image/svg+xml">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@100..900&amp;family=Geist+Mono:wght@100..900&amp;family=Inter:wght@800&amp;display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/assets/styles.css?v=ui-motion-5">
-  <link rel="stylesheet" href="/assets/audience-theme.css?v=lightsync-audience-brand-8">
+  <link rel="stylesheet" href="/assets/audience-theme.css?v=audience-experience-2">
 </head>
 <body class="audience-page">
   <main id="output" class="audience-output" role="tabpanel" aria-labelledby="show-tab" tabindex="0" aria-hidden="true"><p class="visually-hidden">Live light output for the connected show.</p><div class="torch-audience-orb" aria-hidden="true"></div><div id="marquee" class="audience-message" hidden></div></main>
   <div id="marquee-announcer" class="visually-hidden" aria-live="polite" aria-atomic="true"></div>
-  <section id="immersive-gate" class="immersive-gate hidden" aria-labelledby="immersive-title" aria-modal="true" role="dialog"><div class="immersive-gate-panel"><div class="eyebrow">LIGHT OUTPUT READY</div><h1 id="immersive-title">Enter the show</h1><p>Go full screen so the light effect fills your display. Your browser may leave full screen when you leave this page.</p><button id="immersive-enter" class="button button-primary button-large" type="button">Enter full screen</button><p id="immersive-support-note" class="small-copy">Your light stays off until you choose to enter.</p></div></section>
+  <section id="immersive-gate" class="immersive-gate hidden" aria-labelledby="immersive-title" aria-modal="true" role="dialog"><div class="immersive-gate-panel"><h1 id="immersive-title">Enter the show</h1><p>Go full screen so the light effect fills your display. Your browser may leave full screen when you leave this page.</p><button id="immersive-enter" class="button button-primary button-large" type="button">Enter full screen</button><p id="immersive-support-note" class="small-copy">Your light stays off until you choose to enter.</p></div></section>
+  <section id="finished-panel" class="audience-finished hidden" role="status" aria-labelledby="finished-title">
+    <h1 id="finished-title">Show ended</h1><p id="finished-message">This room has closed.</p>
+    <button id="finished-retry" class="button button-primary hidden" type="button">Try again</button>
+  </section>
   <header class="audience-header">
     <a class="brand" href="/" aria-label="LightSync home"><span class="brand-icon" aria-hidden="true">Ls</span></a>
     <nav id="audience-tabs" class="audience-tabs hidden" role="tablist" aria-label="Your show">
-      <button id="show-tab" class="audience-tab selected" type="button" role="tab" aria-controls="output" aria-selected="true" tabindex="0"><span>Show</span></button>
-      <button id="settings-tab" class="audience-tab" type="button" role="tab" aria-controls="audience-settings" aria-selected="false" tabindex="-1"><svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><line x1="21" y1="4" x2="14" y2="4"/><line x1="10" y1="4" x2="3" y2="4"/><line x1="21" y1="12" x2="12" y2="12"/><line x1="8" y1="12" x2="3" y2="12"/><line x1="21" y1="20" x2="16" y2="20"/><line x1="12" y1="20" x2="3" y2="20"/><line x1="14" y1="2" x2="14" y2="6"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="16" y1="18" x2="16" y2="22"/></svg><span>Settings</span></button>
+      <button id="show-tab" class="audience-tab selected" type="button" role="tab" aria-label="Show" title="Show" aria-controls="output" aria-selected="true" tabindex="0"><svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="2"/></svg></button>
+      <button id="settings-tab" class="audience-tab" type="button" role="tab" aria-label="Settings" title="Settings" aria-controls="audience-settings" aria-selected="false" tabindex="-1"><svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><line x1="21" y1="4" x2="14" y2="4"/><line x1="10" y1="4" x2="3" y2="4"/><line x1="21" y1="12" x2="12" y2="12"/><line x1="8" y1="12" x2="3" y2="12"/><line x1="21" y1="20" x2="16" y2="20"/><line x1="12" y1="20" x2="3" y2="20"/><line x1="14" y1="2" x2="14" y2="6"/><line x1="8" y1="10" x2="8" y2="14"/><line x1="16" y1="18" x2="16" y2="22"/></svg></button>
     </nav>
-    <span id="connection" class="connection">NOT CONNECTED</span>
+    <span id="connection" class="connection" role="status" aria-live="polite">NOT CONNECTED</span>
   </header>
 
   <section id="join-gate" class="join-gate hidden">
     <div class="join-dialog">
-      <div class="eyebrow">JOIN THE SHOW</div><h1 id="show-name">LightSync</h1>
+      <h1 id="show-name">Join LightSync</h1>
       <p class="muted">Show code <strong id="show-code">------</strong></p>
       <div class="safety-notice"><span class="safety-icon">!</span><div><strong>Photosensitivity notice</strong><p>This show may use rapidly flashing phone torches or screens. It may affect people with photosensitive epilepsy or other light sensitivities. You can opt out at any time; choose whether to participate based on your needs.</p></div></div>
       <label class="consent-row"><input id="consent" type="checkbox"><span>I have read the notice, agree to the <a href="/terms">Terms of Use</a>, and want to continue.</span></label>
@@ -39,18 +47,18 @@
   </section>
 
   <section id="declined-gate" class="join-gate hidden" aria-live="polite">
-    <div class="join-dialog"><div class="eyebrow">NOT JOINING</div><h1>You are not an active participant</h1><p class="muted">You are not an active participant as of now, you can change your decision to join in the show by pressing the button below.</p><button id="change-decision" class="button button-primary button-large" type="button">Change my decision</button></div>
+    <div class="join-dialog"><h1>Your choice is respected</h1><p class="muted">You are not participating. You can change your decision at any time before the show ends.</p><button id="change-decision" class="button button-primary button-large" type="button">Review the notice</button></div>
   </section>
 
   <section id="output-choice-gate" class="join-gate hidden" aria-labelledby="output-choice-title">
-    <div class="join-dialog"><div class="eyebrow">CHOOSE YOUR LIGHT</div><h1 id="output-choice-title">How would you like to join?</h1><p class="muted">Choose the screen or your phone flashlight. Your light stays off until the show starts.</p><div class="output-choice-actions"><button id="join-screen" class="button button-secondary button-large" type="button">Use screen</button><button id="join-torch" class="button button-primary button-large" type="button">Use flashlight</button></div><button id="back-to-consent" class="text-button" type="button">Back to terms and safety notice</button></div>
+    <div class="join-dialog"><h1 id="output-choice-title">Choose your light</h1><p class="muted">Screen needs no camera permission. Flashlight availability depends on your browser and phone. Your light stays off until the show starts.</p><div class="output-choice-actions"><button id="join-screen" class="button button-secondary button-large" type="button">Use screen</button><button id="join-torch" class="button button-primary button-large" type="button">Use flashlight</button></div><button id="back-to-consent" class="text-button" type="button">Back to safety notice</button></div>
   </section>
 
   <section id="audience-groups" class="audience-groups audience-group-picker hidden" aria-labelledby="audience-group-title" role="group"><strong id="audience-group-title">Choose your section</strong><p id="audience-group-help" class="small-copy">Choose where you are, then confirm. Your phone joins when the room clock aligns.</p><div id="audience-group-options" class="audience-group-options"></div><button id="confirm-audience-section" class="button button-primary" type="button" disabled>Confirm section</button></section>
 
   <main id="audience-settings" class="audience-settings hidden" role="tabpanel" aria-labelledby="settings-tab" tabindex="0">
     <section class="settings-card">
-      <div class="eyebrow">YOUR EXPERIENCE</div><h1 id="settings-heading">Settings</h1>
+      <h1 id="settings-heading">Settings</h1>
       <p class="muted">Choose how your phone takes part. These choices affect only this device.</p>
       <div class="settings-option"><div><strong class="icon-label"><svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="12" rx="2"/><line x1="8" y1="20" x2="16" y2="20"/><line x1="12" y1="16" x2="12" y2="20"/></svg>Light output</strong><p id="light-mode-description" class="small-copy">Choose the screen or phone torch for this device.</p><p id="screen-mode-lock" class="small-copy hidden">The controller has set every phone to screen output.</p></div><div id="output-mode-switch" class="output-mode-switch" role="group" aria-label="Choose light output"><button id="mode-screen" type="button" aria-pressed="false">Screen</button><button id="mode-torch" type="button" aria-pressed="true">Torch flash</button></div></div>
       <div id="audience-section-setting" class="settings-option audience-section-setting hidden"><div><strong>Your section</strong><p id="audience-section-description" class="small-copy">Choose the part of the audience this phone represents.</p></div><div class="audience-section-controls"><div id="audience-settings-group-options" class="audience-group-options"></div><button id="confirm-settings-section" class="button button-secondary" type="button" disabled>Confirm section</button><p id="audience-section-status" class="small-copy" role="status" aria-live="polite"></p></div></div>
@@ -63,9 +71,8 @@
     <div><strong>The show is live</strong><p>Keep this page open. LightSync will keep your display awake when your browser allows it. Use Settings to choose Screen or Torch flash; tap Turn off any time.</p></div>
     <div class="live-guide-actions"><button id="guide-settings" class="button button-secondary" type="button">Settings</button><button id="dismiss-guide" class="button button-quiet" type="button">Got it</button></div>
   </aside>
-  <footer class="audience-controls"><div><span id="show-state" class="audience-state">Waiting to join</span><span id="effect-name" class="muted">Light is off</span></div><div class="audience-buttons"><button id="torch" class="button button-primary" disabled>Enable light</button><button id="local-stop" class="button button-danger" disabled>Turn off</button><button id="leave" class="button button-quiet" hidden>Leave</button></div></footer>
-  <button id="immersive-toggle" class="button button-primary immersive-toggle hidden" type="button" aria-label="Enter full screen">Full screen</button>
+  <footer id="audience-controls" class="audience-controls"><div><span id="show-state" class="audience-state" role="status" aria-live="polite" aria-atomic="true">Waiting to join</span><span id="effect-name" class="muted">Light is off</span></div><div class="audience-buttons"><button id="torch" class="button button-primary audience-light-toggle" type="button" aria-label="Turn light on" aria-pressed="false" title="Turn light on" disabled><svg class="ui-icon" aria-hidden="true" viewBox="0 0 24 24"><path d="M9 18h6M10 22h4M8 14.5a7 7 0 1 1 8 0c-.8.6-1 1.2-1 1.5H9c0-.3-.2-.9-1-1.5Z"/></svg><span id="torch-label" class="visually-hidden">Turn light on</span></button><button id="leave" class="button button-quiet" type="button" hidden>Leave</button></div></footer>
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
-  <script type="module" src="/assets/audience.js?v=audience-ui-motion-1"></script><script type="module" src="/assets/audience-immersive.js?v=audience-theme-1"></script>
+  <script type="module" src="/assets/audience.js?v=audience-experience-2"></script><script type="module" src="/assets/audience-immersive.js?v=audience-experience-2"></script>
 </body>
 </html>
