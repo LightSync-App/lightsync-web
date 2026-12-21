@@ -77,6 +77,26 @@ test('Google Search Console verification is public without exposing other files'
   assert.equal((await fetch(`${base}/api/operator/state`)).status,401);
 });
 
+test('sitemap lists only canonical indexable pages and robots references it', async (t) => {
+  const port=await freePort(),base=`http://127.0.0.1:${port}`;
+  const child=spawn(process.execPath,['src/server.js'],{env:{...process.env,HOST:'127.0.0.1',PORT:String(port),PUBLIC_BASE_URL:base,NODE_ENV:'test'},stdio:'ignore'});
+  t.after(()=>child.kill());await waitForServer(base,child);
+  const sitemapResponse=await fetch(`${base}/sitemap.xml`);
+  assert.equal(sitemapResponse.status,200);
+  assert.equal(sitemapResponse.headers.get('content-type'),'application/xml; charset=utf-8');
+  const sitemap=await sitemapResponse.text();
+  assert.match(sitemap,/^<\?xml version="1\.0" encoding="UTF-8"\?>\n<urlset xmlns="http:\/\/www\.sitemaps\.org\/schemas\/sitemap\/0\.9">[\s\S]*<\/urlset>\n$/);
+  const locations=[...sitemap.matchAll(/<loc>([^<]+)<\/loc>/g)].map((match)=>match[1]);
+  assert.deepEqual(locations,[`${base}/`,`${base}/privacy`,`${base}/terms`]);
+  const lastmods=[...sitemap.matchAll(/<lastmod>([^<]+)<\/lastmod>/g)].map((match)=>match[1]);
+  assert.deepEqual(lastmods,['2026-12-18','2026-12-18','2026-12-18']);
+  assert.doesNotMatch(sitemap,/changefreq|priority|\/login|\/host|\/api\/|\/join\//);
+  const robotsResponse=await fetch(`${base}/robots.txt`);
+  assert.equal(robotsResponse.status,200);
+  assert.equal(robotsResponse.headers.get('content-type'),'text/plain; charset=utf-8');
+  assert.equal(await robotsResponse.text(),`User-agent: *\nAllow: /\nSitemap: ${base}/sitemap.xml\n`);
+});
+
 test('Managed Auth protects room creation and proxies same-origin auth requests', async (t) => {
   const port=await freePort(),base=`http://127.0.0.1:${port}`;
   const child=spawn(process.execPath,['src/server.js'],{env:{...process.env,HOST:'127.0.0.1',PORT:String(port),PUBLIC_BASE_URL:base,NODE_ENV:'test',GOOGLE_CLIENT_ID:'',GOOGLE_CLIENT_SECRET:'',GOOGLE_CALLBACK_URL:''},stdio:'ignore'});
