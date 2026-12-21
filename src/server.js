@@ -506,6 +506,15 @@ function applyCommand(room, message) {
 app.get('/health', async () => process.env.NODE_ENV === 'production'
   ? ({ ok: true, service: 'lightsync' })
   : ({ ok: true, service: 'lightsync', rooms: rooms.size, liveAudio: { pendingAudienceRecipients: [...rooms.values()].reduce((count, room) => count + [...room.audience].filter((ws) => !!ws.pendingLiveAudio).length, 0), maxBufferedBytes: [...wss.clients].reduce((maximum, ws) => Math.max(maximum, ws.bufferedAmount), 0) }, process: { rssBytes: process.memoryUsage().rss, cpuUserMicros: process.cpuUsage().user, cpuSystemMicros: process.cpuUsage().system, eventLoopDelayMeanMs: Number.isFinite(loopDelay.mean) ? loopDelay.mean / 1e6 : 0, eventLoopDelayMaxMs: loopDelay.max / 1e6 } }));
+app.get('/sitemap.xml', async (req, reply) => {
+  const origin = siteOrigin(req);
+  const lastmod = '2026-12-18';
+  const urls = ['/', '/privacy', '/terms'].map((route) => `  <url>\n    <loc>${origin}${route}</loc>\n    <lastmod>${lastmod}</lastmod>\n  </url>`).join('\n');
+  return reply.type('application/xml; charset=utf-8').send(`<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls}\n</urlset>\n`);
+});
+app.get('/robots.txt', async (req, reply) => {
+  return reply.type('text/plain; charset=utf-8').send(`User-agent: *\nAllow: /\nSitemap: ${siteOrigin(req)}/sitemap.xml\n`);
+});
 app.get('/favicon.svg', async (_req, reply) => reply.type('image/svg+xml').send(await fs.readFile(path.join(publicDir, 'favicon.svg'))));
 app.get('/privacy', async (_req, reply) => { reply.header('Cache-Control', 'no-store'); return reply.type('text/html; charset=utf-8').send(await fs.readFile(path.join(publicDir, 'privacy.html'))); });
 app.get('/terms', async (_req, reply) => { reply.header('Cache-Control', 'no-store'); return reply.type('text/html; charset=utf-8').send(await fs.readFile(path.join(publicDir, 'terms.html'))); });
