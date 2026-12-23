@@ -7,6 +7,7 @@ import { performance, monitorEventLoopDelay } from 'node:perf_hooks';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spawnSync } from 'node:child_process';
 import { createAccountStore } from './account-store.js';
 import { createManagedTokenVerifier } from './neon-auth.js';
 import { normalizeShowPlan, normalizeTorchSettings, TORCH_EFFECTS } from './safety.js';
@@ -16,6 +17,39 @@ const { assertProductionConfig, issueToken, verifyToken } = await import('./auth
 assertProductionConfig();
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const publicDir = path.join(root, 'public');
+const lightsyncRepository = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(String(process.env.LIGHTSYNC_UPDATE_REPOSITORY || '').trim())
+  ? String(process.env.LIGHTSYNC_UPDATE_REPOSITORY).trim()
+  : 'LightSync-App/lightsync-web';
+let buildRevision = String(process.env.LIGHTSYNC_BUILD_SHA || '').trim();
+if(!buildRevision){
+  const gitRevision = spawnSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8',timeout:800});
+  if(gitRevision.status===0)buildRevision=gitRevision.stdout.trim();
+}
+let githubUpdateCheck = null;
+let githubUpdateCheckAt = 0;
+async function readGithubUpdateStatus(){
+  const now=Date.now();
+  if(now-githubUpdateCheckAt<300_000&&githubUpdateCheck)return githubUpdateCheck;
+  githubUpdateCheckAt=now;
+  if(!buildRevision){
+    githubUpdateCheck={status:'unknown',checked:true};
+    return githubUpdateCheck;
+  }
+  try{
+    const response=await fetch(`https://api.github.com/repos/${lightsyncRepository}/commits/main`,{
+      headers:{Accept:'application/vnd.github+json','User-Agent':'LightSync startup check'},
+      signal:AbortSignal.timeout(1200),
+      cache:'no-store',
+    });
+    if(!response.ok)throw new Error(`GitHub returned ${response.status}`);
+    const commit=await response.json();
+    const remoteRevision=typeof commit.sha==='string'?commit.sha:null;
+    githubUpdateCheck={status:remoteRevision?(remoteRevision.toLowerCase()===buildRevision.toLowerCase()?'current':'update-available'):'unknown',remoteRevision,checked:true};
+  }catch{
+    githubUpdateCheck={status:'unknown',checked:false};
+  }
+  return githubUpdateCheck;
+}
 const configuredBase = process.env.PUBLIC_BASE_URL ? new URL(process.env.PUBLIC_BASE_URL) : null;
 if (configuredBase && (!['http:', 'https:'].includes(configuredBase.protocol) || configuredBase.username || configuredBase.password || configuredBase.pathname !== '/' || configuredBase.search || configuredBase.hash)) {
   throw new Error('PUBLIC_BASE_URL must be an HTTP(S) origin without credentials or a path');
@@ -506,6 +540,11 @@ function applyCommand(room, message) {
 app.get('/health', async () => process.env.NODE_ENV === 'production'
   ? ({ ok: true, service: 'lightsync' })
   : ({ ok: true, service: 'lightsync', rooms: rooms.size, liveAudio: { pendingAudienceRecipients: [...rooms.values()].reduce((count, room) => count + [...room.audience].filter((ws) => !!ws.pendingLiveAudio).length, 0), maxBufferedBytes: [...wss.clients].reduce((maximum, ws) => Math.max(maximum, ws.bufferedAmount), 0) }, process: { rssBytes: process.memoryUsage().rss, cpuUserMicros: process.cpuUsage().user, cpuSystemMicros: process.cpuUsage().system, eventLoopDelayMeanMs: Number.isFinite(loopDelay.mean) ? loopDelay.mean / 1e6 : 0, eventLoopDelayMaxMs: loopDelay.max / 1e6 } }));
+app.get('/api/app/status', async () => ({
+  ok:true,
+  build:{revision:buildRevision||null},
+  github:await readGithubUpdateStatus(),
+}));
 app.get('/sitemap.xml', async (req, reply) => {
   const origin = siteOrigin(req);
   const lastmod = '2026-12-18';
@@ -630,7 +669,7 @@ app.get('/join/:id', async (req, reply) => {
   return reply.type('text/html; charset=utf-8').send(await fs.readFile(path.join(publicDir, 'audience.html')));
 });
 app.get('/assets/:file', async (req, reply) => {
-  const allowed = new Set(['home.js', 'login.js', 'auth-session.js', 'operator.js', 'operator-diagnostics.js', 'operator-connection.js', 'reconnect-policy.js', 'audience.js', 'audience-immersive.js', 'audience-lifecycle.js', 'audience-theme.css', 'controller-workspace.js', 'show-planner.js', 'music-playlist.js', 'keyframe-editor.js', 'custom-color-picker.js', 'effects-studio.js', 'show-setup.js', 'lucide.js', 'ui-motion.js', 'safety.js', 'section-name.js', 'torch-actuator.js', 'audience-state-gate.js', 'clock-sync.js', 'live-audio-analysis.js', 'live-audio-capture.js', 'live-audio-worklet.js', 'styles.css', 'offset-wheel.html', 'offset-wheel.css', 'offset-wheel.js', 'preview-qr.svg', 'host-intro-bootstrap.js']);
+  const allowed = new Set(['home.js', 'login.js', 'startup-screen.js', 'auth-session.js', 'operator.js', 'operator-diagnostics.js', 'operator-connection.js', 'reconnect-policy.js', 'audience.js', 'audience-immersive.js', 'audience-lifecycle.js', 'audience-theme.css', 'controller-workspace.js', 'show-planner.js', 'music-playlist.js', 'keyframe-editor.js', 'custom-color-picker.js', 'effects-studio.js', 'show-setup.js', 'lucide.js', 'ui-motion.js', 'safety.js', 'section-name.js', 'torch-actuator.js', 'audience-state-gate.js', 'clock-sync.js', 'live-audio-analysis.js', 'live-audio-capture.js', 'live-audio-worklet.js', 'styles.css', 'offset-wheel.html', 'offset-wheel.css', 'offset-wheel.js', 'preview-qr.svg']);
   if (!allowed.has(req.params.file)) return reply.code(404).send({ error: 'Not found' });
   const isVersionedAsset = typeof req.query.v === 'string' && /^[A-Za-z0-9._-]{1,80}$/.test(req.query.v);
   reply.header('Cache-Control', isVersionedAsset ? 'public, max-age=31536000, immutable' : 'no-store');
