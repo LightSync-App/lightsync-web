@@ -11,7 +11,7 @@ const LEGACY_THEME_KEY='crowdsync.home.theme';
 function setTheme(theme){
   document.body.dataset.theme=theme;
   const meta=document.querySelector('meta[name="theme-color"]');
-  if(meta)meta.content=theme==='light'?'#f1f0eb':'#090909';
+  if(meta)meta.content=theme==='light'?'#f1f0eb':'#050b1a';
 }
 let savedTheme='dark';
 try{savedTheme=localStorage.getItem(THEME_KEY)||localStorage.getItem(LEGACY_THEME_KEY)||'dark'}catch{}

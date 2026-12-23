@@ -107,7 +107,7 @@ function setTheme(theme) {
   themeToggle.setAttribute('aria-label', `Switch to ${light ? 'dark' : 'light'} theme`);
   themeToggle.querySelector('.theme-label').textContent = light ? 'LIGHT' : 'DARK';
   themeToggle.querySelector('.theme-glyph').innerHTML = lucide(light ? 'moon' : 'sun', 15);
-  document.querySelector('meta[name="theme-color"]').content = light ? '#f4f3ef' : '#090909';
+  document.querySelector('meta[name="theme-color"]').content = light ? '#f4f3ef' : '#050b1a';
   try { localStorage.setItem(themeKey, light ? 'light' : 'dark'); } catch {}
 }
 

@@ -594,7 +594,7 @@ function setTheme(theme) {
   body.dataset.theme = preset;
   try { localStorage.setItem(THEME_KEY, preset); } catch {}
   preferenceDialog.querySelectorAll('[data-theme-choice]').forEach((button) => button.setAttribute('aria-pressed', String(button.dataset.themeChoice === preset)));
-  const meta = document.querySelector('meta[name="theme-color"]'); if (meta) meta.content = preset === 'light' ? '#f2f1ec' : '#090909';
+  const meta = document.querySelector('meta[name="theme-color"]'); if (meta) meta.content = preset === 'light' ? '#f2f1ec' : '#050b1a';
   window.dispatchEvent(new Event('crowdsync:theme'));
 }
 function setWorkspaceMode(mode){if(!['tabs','all'].includes(mode))return;document.body.dataset.workspaceMode=mode;try{localStorage.setItem(WORKSPACE_MODE_KEY,mode)}catch{}preferenceDialog.querySelectorAll('[data-workspace-mode]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.workspaceMode===mode)));document.dispatchEvent(new Event('crowdsync:workspace-mode'))}
