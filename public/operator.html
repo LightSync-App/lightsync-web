@@ -7,11 +7,29 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Geist:wght@100..900&amp;family=Geist+Mono:wght@100..900&amp;family=Inter:wght@800&amp;display=swap" rel="stylesheet">
-  <script src="/assets/host-intro-bootstrap.js?v=host-intro-2"></script>
-  <link rel="stylesheet" href="/assets/styles.css?v=ui-motion-18">
+  <link rel="stylesheet" href="/assets/styles.css?v=ui-motion-20">
+  <link rel="modulepreload" href="/assets/startup-screen.js">
+  <link rel="modulepreload" href="/assets/operator.js?v=operator-ui-motion-16">
+  <link rel="modulepreload" href="/assets/managed-auth.js">
+  <link rel="modulepreload" href="/assets/auth-session.js">
 </head>
 <body class="operator-page">
-  <div id="host-login-intro" class="host-login-intro" aria-hidden="true"><span class="host-login-intro-scale"><svg id="host-login-intro-logo" class="host-login-intro-logo" viewBox="0 0 160 160" aria-hidden="true"><defs><linearGradient id="host-login-intro-neon" x1="0" y1="0" x2="0.8" y2="1"><stop offset="0" stop-color="#d9a8ff"/><stop offset=".52" stop-color="#ff7bdb"/><stop offset="1" stop-color="#ff168b"/></linearGradient><linearGradient id="host-login-intro-fill" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e8ddff"/><stop offset=".48" stop-color="#fff0ff"/><stop offset="1" stop-color="#ffd1ec"/></linearGradient><filter id="host-login-intro-halo" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="8"/></filter><filter id="host-login-intro-blur" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="3.5"/></filter></defs><text class="host-login-intro-color-glow violet" x="80" y="119" text-anchor="middle">Ls</text><text class="host-login-intro-color-glow blue" x="80" y="119" text-anchor="middle">Ls</text><text class="host-login-intro-color-glow red" x="80" y="119" text-anchor="middle">Ls</text><text class="host-login-intro-aura" x="80" y="119" text-anchor="middle">Ls</text><text class="host-login-intro-outline" x="80" y="119" text-anchor="middle">Ls</text><text class="host-login-intro-fill" x="80" y="119" text-anchor="middle">Ls</text></svg></span></div>
+  <div id="lightsync-startup" class="lightsync-startup" role="status" aria-live="polite" aria-busy="true">
+    <div class="lightsync-startup-mark" aria-hidden="true">
+      <svg class="lightsync-startup-logo" viewBox="0 0 160 160">
+        <defs><linearGradient id="startup-neon-host" x1="0" y1="0" x2=".8" y2="1"><stop offset="0" stop-color="#d9a8ff"/><stop offset=".52" stop-color="#ff7bdb"/><stop offset="1" stop-color="#ff168b"/></linearGradient><linearGradient id="startup-fill-host" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#e8ddff"/><stop offset=".48" stop-color="#fff0ff"/><stop offset="1" stop-color="#ffd1ec"/></linearGradient><filter id="startup-halo-host" x="-100%" y="-100%" width="300%" height="300%"><feGaussianBlur stdDeviation="8"/></filter><filter id="startup-blur-host" x="-80%" y="-80%" width="260%" height="260%"><feGaussianBlur stdDeviation="3.5"/></filter></defs>
+        <text class="startup-logo-glow violet" x="80" y="119" text-anchor="middle">Ls</text>
+        <text class="startup-logo-glow blue" x="80" y="119" text-anchor="middle">Ls</text>
+        <text class="startup-logo-glow red" x="80" y="119" text-anchor="middle">Ls</text>
+        <text class="startup-logo-aura" x="80" y="119" text-anchor="middle">Ls</text>
+        <text class="startup-logo-outline" x="80" y="119" text-anchor="middle">Ls</text>
+        <text class="startup-logo-fill" x="80" y="119" text-anchor="middle">Ls</text>
+      </svg>
+    </div>
+    <p class="lightsync-startup-copy" data-startup-status>Checking your sign-in</p>
+    <div class="lightsync-startup-progress" data-startup-progress aria-label="Initializing LightSync"><span></span></div>
+    <a class="lightsync-startup-action hidden" data-startup-action href="/login">Go to sign in</a>
+  </div>
   <header class="topbar operator-topbar">
     <a class="brand" href="/" aria-label="LightSync home"><span class="brand-icon" aria-hidden="true">Ls</span></a>
     <nav id="desk-steps" class="desk-steps hidden" aria-label="Show tabs">
@@ -27,7 +45,6 @@
     <button id="end-show" class="button end-show-top hidden" type="button">END SHOW</button>
   </header>
   <main class="operator-shell">
-    <div id="host-auth-guard" class="host-auth-guard" role="status"><p id="host-auth-error">Checking your LightSync account…</p><a id="host-auth-login" class="button button-quiet hidden" href="/login">Go to sign in</a></div>
     <div id="local-ui-preview-banner" class="local-ui-preview-banner hidden" role="status"><strong>LOCAL UI PREVIEW</strong><span>Mock data only. Controls will not affect a room.</span><a href="/login">Exit preview</a></div>
     <section id="setup" class="setup-card hidden">
       <div class="setup-story">
@@ -165,5 +182,8 @@
       </section>
     </div>
   </dialog>
-  <div id="toast" class="toast" role="status" aria-live="polite"></div><script type="module" src="/assets/operator.js?v=operator-ui-motion-15"></script><script type="module" src="/assets/controller-workspace.js?v=workspace-account-settings-1"></script>
-</body></html>
+  <div id="toast" class="toast" role="status" aria-live="polite"></div>
+<script type="module" src="/assets/operator.js?v=operator-ui-motion-16"></script>
+<script type="module" src="/assets/controller-workspace.js?v=workspace-account-settings-1"></script>
+</body>
+</html>

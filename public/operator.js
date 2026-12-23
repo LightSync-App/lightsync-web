@@ -12,33 +12,11 @@ import { createLightSyncAuthClient } from './managed-auth.js';
 import { readVerifiedAuth } from './auth-session.js';
 import { discardDisplayVideoAndGetAudio } from './live-audio-capture.js';
 import { holdToConfirm, initTabPill, setButtonProgress, showOriginDialog } from './ui-motion.js';
+import { runStartupSequence } from './startup-screen.js';
 const updateDeskTabPill=initTabPill(document.querySelector('#desk-steps'),'.desk-step.selected');
 import { isValidSectionName } from './section-name.js';
 const $=(selector)=>document.querySelector(selector);
 const localUiPreview=['localhost','127.0.0.1','::1'].includes(location.hostname)&&new URLSearchParams(location.search).get('ui-preview')==='1';
-let hostLoginIntroTimer=null;
-function finishHostLoginIntro(){
-  clearTimeout(hostLoginIntroTimer);hostLoginIntroTimer=null;
-  document.documentElement.classList.remove('host-login-intro-pending','host-login-intro-auto-check','host-login-intro-active');
-  $('#host-login-intro')?.classList.remove('is-exiting');
-  const topbar=$('.operator-topbar'),shell=$('.operator-shell');
-  if(topbar)topbar.inert=false;
-  if(shell)shell.inert=false;
-}
-function startHostLoginIntro(){
-  const root=document.documentElement,intro=$('#host-login-intro'),logo=$('#host-login-intro-logo');
-  if(!root.classList.contains('host-login-intro-pending')||!intro||!logo)return;
-  if(window.matchMedia?.('(prefers-reduced-motion: reduce)').matches){finishHostLoginIntro();return}
-  root.classList.remove('host-login-intro-pending','host-login-intro-auto-check');
-  root.classList.add('host-login-intro-active');
-  const topbar=$('.operator-topbar'),shell=$('.operator-shell');
-  if(topbar)topbar.inert=true;
-  if(shell)shell.inert=true;
-  hostLoginIntroTimer=window.setTimeout(()=>{
-    intro.classList.add('is-exiting');
-    hostLoginIntroTimer=window.setTimeout(finishHostLoginIntro,800);
-  },3000);
-}
 const EFFECTS=[
   ['pulse','Pulse','Even, measured beacon pulse.'],['doubleBeat','Double beat','Two short pulses, then a breath.'],['heartbeat','Heartbeat','A paired heartbeat rhythm.'],
   ['beacon','Beacon','A clear signal with a long dark interval.'],['siren','Siren sweep','Alternating long and short bursts.'],
@@ -62,10 +40,10 @@ function restoreScheduledTrack(context=audioContext){if(!context||context!==audi
 function createAudioContext(){const AudioCtx=window.AudioContext||window.webkitAudioContext;if(!AudioCtx)return null;const context=new AudioCtx();context.addEventListener('statechange',()=>restoreScheduledTrack(context));return context}
 function renderAccount(data){
   const setupButton=$('#setup-new-show'),controls=$('#account-controls'),library=$('#saved-show-library'),user=data?.user;
-  if(!data?.enabled||!user){finishHostLoginIntro();location.replace('/login');return false}
+  if(!data?.enabled||!user){location.replace('/login');return false}
   $('#setup-title').textContent=user?`Start your next show here, ${user.firstName||user.name?.split(/\s+/)[0]||'there'}.`:'Start a show';
   legacyMigrationRequired=data.legacyMigrationRequired===true;
-  $('#host-auth-guard').classList.add('hidden');$('#host-auth-login').classList.add('hidden');$('#host-auth-error').textContent='';setup.classList.remove('hidden');
+  setup.classList.remove('hidden');
   $('#connection').classList.remove('hidden');$('#controller-preferences').classList.remove('hidden');
   setupButton.classList.remove('hidden');controls.classList.remove('hidden');library.classList.remove('hidden');
   $('#account-label').textContent=user.name||user.email;$('#saved-show-list').replaceChildren();$('#saved-show-empty').classList.add('hidden');$('#saved-show-count').textContent='LOADING';
@@ -88,24 +66,16 @@ async function refreshAccount(){
     const configResponse=await fetch('/api/auth/config',{cache:'no-store'});
     if(!configResponse.ok)throw new Error('Could not check authentication configuration.');
     const config=await configResponse.json();
-    if(!config.enabled){finishHostLoginIntro();location.replace('/login');return false}
+    if(!config.enabled){location.replace('/login');return false}
     authClient??=createLightSyncAuthClient(config.authUrl);
     const auth=await readVerifiedAuth(authClient);
-    if(auth.status!=='authenticated'){finishHostLoginIntro();location.replace('/login');return false}
-    if(document.documentElement.classList.contains('host-login-intro-auto-check'))startHostLoginIntro();
+    if(auth.status!=='authenticated'){location.replace('/login');return false}
     const response=await fetch('/api/auth/me',{headers:{Authorization:`Bearer ${auth.token}`},cache:'no-store'});
-    if(response.status===401){finishHostLoginIntro();location.replace('/login');return false}
+    if(response.status===401){location.replace('/login');return false}
     if(!response.ok)throw new Error('Could not confirm your LightSync account.');
-    const rendered=renderAccount(await response.json());
-    if(rendered)startHostLoginIntro();
-    else finishHostLoginIntro();
-    return rendered;
+    return renderAccount(await response.json());
   }catch(error){
-    finishHostLoginIntro();
-    $('#host-auth-guard').classList.remove('hidden');
-    $('#host-auth-error').textContent=`${error?.message||'Could not verify your LightSync account.'} Refresh the page to try again.`;
-    $('#host-auth-login').classList.remove('hidden');
-    return false;
+    throw error;
   }
 }
 function clearOperatorSession(){try{sessionStorage.removeItem('crowdsync.operator');sessionStorage.removeItem('crowdsync.operator.step')}catch{}session=null}
@@ -448,7 +418,7 @@ async function downloadRoomQrSvg(button){button.disabled=true;try{const svg=awai
 async function printRoomQr(button){const printWindow=window.open('about:blank','_blank');if(!printWindow){toast('Allow pop-ups to print the QR code.');return}button.disabled=true;try{const svg=await fetchRoomQrSvg();if(printWindow.closed)return;const parsed=new DOMParser().parseFromString(svg,'image/svg+xml');if(parsed.querySelector('parsererror')||parsed.documentElement.localName!=='svg')throw new Error('The generated QR code is not valid SVG.');const doc=printWindow.document;doc.title=`LightSync room ${session.room.id}`;const heading=doc.createElement('h1');heading.textContent='Scan to join the LightSync show';const code=doc.createElement('p');code.textContent=`Room code: ${session.room.id}`;const printableSvg=doc.importNode(parsed.documentElement,true);printableSvg.setAttribute('width','480');printableSvg.setAttribute('height','480');doc.body.replaceChildren(heading,code,printableSvg);setTimeout(()=>{if(!printWindow.closed){printWindow.focus();printWindow.print()}},100)}catch(error){if(!printWindow.closed)printWindow.close();toast(error.message)}finally{button.disabled=!session||roomClosed}}
 async function createRoom(event){event.preventDefault();try{const AudioCtx=window.AudioContext||window.webkitAudioContext;if(AudioCtx){audioContext??=createAudioContext();void audioContext.resume()}}catch{}const button=event.submitter||$('#create-form button[type="submit"]'),closeButton=$('#new-show-close'),screenMode=$('input[name="show-output"]:checked')?.value==='screen';if(button){button.disabled=true;setButtonProgress(button,true)}closeButton.disabled=true;let success=false;try{const response=await accountFetch('/api/rooms',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name:$('#show-name').value,screenMode})});const data=await response.json();if(!response.ok){if(response.status===401)await refreshAccount();throw new Error(data.error||'Could not create room')}showSetup.complete(data);success=true}catch(error){toast(error.message)}finally{closeButton.disabled=false;if(button){button.disabled=false;setButtonProgress(button,false,success)}}}
 function showConsole(){commandId=Number.isSafeInteger(session.commandId)&&session.commandId>=0?session.commandId:0;setup.classList.add('hidden');consoleView.classList.remove('hidden');$('#desk-steps').classList.remove('hidden');$('#show-timecode').classList.remove('hidden');$('#end-show').classList.remove('hidden');$('#room-name').textContent=session.room.name;$('#room-id').textContent=`CODE ${session.room.id}`;$('#room-code').textContent=session.room.id;$('#join-link').href=session.url;$('#join-link').textContent=session.url;$('#qr').src=session.qr;$('#qr').hidden=false;render(session.room);let savedStep='audience';try{savedStep=sessionStorage.getItem('crowdsync.operator.step')||'audience'}catch{}setDeskStep(savedStep);let expectedOrigin='';try{expectedOrigin=new URL(session.url).origin}catch{}if(!operatorOriginsMatch(session.url,location.origin)){showOriginMismatch(expectedOrigin);return}connect()}
-function showLocalUiPreview(){const state={id:'123456',name:'Friday Night Lights',status:'idle',effect:'pulse',rate:1.2,torchEnabled:true,screenMode:true,screenColor:'#ff315a',accentColor:'#ffd21f',enhancedProtection:true,startedAt:0,pausedAt:0,epoch:1,sequence:1,audience:24,waiting:0,groups:[{index:0,name:'North',joined:8},{index:1,name:'Center',joined:8},{index:2,name:'South',joined:8}],syncTest:{active:false,completed:true,testId:1,startedAt:0},marquee:'',showPlan:null};$('#host-auth-guard').classList.add('hidden');$('#local-ui-preview-banner').classList.remove('hidden');setup.classList.add('hidden');consoleView.classList.remove('hidden');$('#desk-steps').classList.remove('hidden');$('#show-timecode').classList.remove('hidden');$('#controller-preferences').classList.remove('hidden');$('#account-controls').classList.add('hidden');$('#end-show').classList.add('hidden');$('#copy-link').disabled=true;$('#qr').classList.add('hidden');$('#join-link').removeAttribute('href');$('#join-link').textContent='No live room in local preview';$('#connection').classList.remove('hidden','online','offline','authenticating','unavailable');$('#connection').classList.add('local-preview');$('#connection').textContent='LOCAL PREVIEW';render(state);setDeskStep('audience');$('#network-health').textContent='LOCAL PREVIEW';$('#network-rtt').textContent='—';$('#clock-offset').textContent='—'}
+function showLocalUiPreview(){const state={id:'123456',name:'Friday Night Lights',status:'idle',effect:'pulse',rate:1.2,torchEnabled:true,screenMode:true,screenColor:'#ff315a',accentColor:'#ffd21f',enhancedProtection:true,startedAt:0,pausedAt:0,epoch:1,sequence:1,audience:24,waiting:0,groups:[{index:0,name:'North',joined:8},{index:1,name:'Center',joined:8},{index:2,name:'South',joined:8}],syncTest:{active:false,completed:true,testId:1,startedAt:0},marquee:'',showPlan:null};$('#local-ui-preview-banner').classList.remove('hidden');setup.classList.add('hidden');consoleView.classList.remove('hidden');$('#desk-steps').classList.remove('hidden');$('#show-timecode').classList.remove('hidden');$('#controller-preferences').classList.remove('hidden');$('#account-controls').classList.add('hidden');$('#end-show').classList.add('hidden');$('#copy-link').disabled=true;$('#qr').classList.add('hidden');$('#join-link').removeAttribute('href');$('#join-link').textContent='No live room in local preview';$('#connection').classList.remove('hidden','online','offline','authenticating','unavailable');$('#connection').classList.add('local-preview');$('#connection').textContent='LOCAL PREVIEW';render(state);setDeskStep('audience');$('#network-health').textContent='LOCAL PREVIEW';$('#network-rtt').textContent='—';$('#clock-offset').textContent='—'}
 async function startShow(){timelineScrubMode=false;if(!currentState)return;if(currentState.status==='running'){toast('The show is already live.');return}if(trackSourceMode==='preview')stopTrackSource();if(trackReadyForPlan){try{await audioContext?.resume();if(!audioContext||audioContext.state!=='running')throw new Error('Audio is unavailable')}catch{toast('The browser blocked audio. Start Preview once, then try Play live again.');return}}command(currentState.status==='paused'?'resume':'start')}
 function openWarning(){warningPreviousFocus=document.activeElement;$('#warning-dialog').classList.remove('hidden');$('#warning-cancel').focus()}
 function closeWarning(){$('#warning-dialog').classList.add('hidden');warningPreviousFocus?.focus()}
@@ -510,7 +480,21 @@ $('#create-form').addEventListener('submit',createRoom);$('#saved-show-list').ad
 $('#sign-out').addEventListener('click',()=>{if(session&&!roomClosed)openSignOutDialog();else signOutAccount().catch(error=>toast(error.message))});$('#signout-return').addEventListener('click',closeSignOutDialog);$('#signout-end').addEventListener('click',signOutAndEndShow);
 $('#torch-toggle').addEventListener('change',event=>command('torch',{enabled:event.target.checked}));$('#screen-mode-toggle').addEventListener('change',event=>command('screen-mode',{enabled:event.target.checked}));const sendScreenColors=()=>{clearTimeout(colorTimer);clearTimeout(planColorTimer);colorTimer=setTimeout(()=>{if(currentState?.status!=='running'||!localPlan)command('screen-colors',{screenColor:$('#screen-color').value,accentColor:$('#accent-color').value});if(trackAnalysis&&localPlan?.beatMap)planColorTimer=setTimeout(generateMusicCues,80);else if(Array.isArray(localPlan?.clips))planColorTimer=setTimeout(()=>sendShowPlan({...localPlan,clips:localPlan.clips.map(clip=>({...clip,screenColor:$('#screen-color').value,accentColor:$('#accent-color').value}))},{musicReady:false}),80);else if(localPlan)planColorTimer=setTimeout(()=>sendShowPlan({...localPlan,cues:localPlan.cues.map(cue=>({...cue,screenColor:$('#screen-color').value,accentColor:$('#accent-color').value}))},{musicReady:trackReadyForPlan}),80)},100)};$('#screen-color').addEventListener('input',sendScreenColors);$('#accent-color').addEventListener('input',sendScreenColors);$('#protection-toggle').addEventListener('change',event=>{if(!event.target.checked){event.target.checked=true;openWarning()}else command('protection',{enabled:true})});$('#warning-cancel').addEventListener('click',closeWarning);$('#warning-confirm').addEventListener('click',()=>{closeWarning();command('protection',{enabled:false,acknowledgedRisk:true})});$('#warning-dialog').addEventListener('click',event=>{if(event.target.id==='warning-dialog')closeWarning()});document.addEventListener('keydown',event=>{if(event.key==='Escape'&&!$('#warning-dialog').classList.contains('hidden'))closeWarning()});
 $('#rate').addEventListener('input',event=>{const ms=Math.round(Number(event.target.value)),minimum=Number(event.target.min),maximum=Number(event.target.max),level=Math.max(1,Math.min(6,Math.round(1+(maximum-ms)/Math.max(1,maximum-minimum)*5))),labels=['','Ambient','Gentle','Flowing','Lively','Intense','Maximum'];$('#rate-value').textContent=`${ms} ms · ${(ms/1000).toFixed(2)} s`;document.querySelectorAll('input[name="effect-energy"]').forEach(input=>{input.checked=Number(input.value)===level});$('#energy-value').textContent=`${level} · ${labels[level]}`;updateRateSliderAppearance(event.target);clearTimeout(rateTimer);rateTimer=setTimeout(()=>command('rate',{value:1000/Number(event.target.value)}),90)});$('#send-message').addEventListener('click',()=>command('marquee',{text:$('#message').value}));$('#message').addEventListener('keydown',event=>{if(event.key==='Enter')$('#send-message').click()});$('#copy-link').addEventListener('click',async()=>{try{await navigator.clipboard.writeText(session.url);toast('Audience link copied')}catch{toast('Copy unavailable; select the join link')}});$('#refresh-room-code').addEventListener('click',async()=>{if(!session||currentState?.audience+currentState?.waiting>0||currentState?.status!=='idle'){toast('Refresh is available only while the room is empty and stopped');return}const button=$('#refresh-room-code');button.disabled=true;try{const response=await fetch('/api/operator/rotate-code',{method:'POST',headers:{Authorization:`Bearer ${session.token}`},credentials:'same-origin',cache:'no-store'}),data=await response.json();if(!response.ok)throw new Error(data.error||'Could not refresh the room code');session={...session,room:data.room,token:data.token,url:data.url,qr:data.qr,commandId:0};commandId=0;lastStateSequence=-1;renderedGroupSignature=null;localPlan=data.room.showPlan||null;sessionStorage.setItem('crowdsync.operator',JSON.stringify(session));$('#room-code').textContent=data.room.id;$('#room-id').textContent=`ROOM ${data.room.id}`;$('#join-link').href=data.url;$('#join-link').textContent=data.url;$('#qr').src=data.qr;render(data.room);toast('Join code and QR refreshed')}catch(error){toast(error.message)}finally{button.disabled=false}});$('#end-show').addEventListener('click',async()=>{if(!session||!confirm('End this show and close its join link for everyone?'))return;const button=$('#end-show');button.disabled=true;try{const response=await fetch('/api/operator/close',{method:'POST',headers:{Authorization:`Bearer ${session.token}`},credentials:'same-origin',cache:'no-store'});if(!response.ok)throw new Error('Could not end the show. The room is still open.');const endedSocket=socket;socket=null;roomClosed=true;controllerAuthenticated=false;clearTimeout(reconnectTimer);clearTimeout(handshakeTimer);clearTimeout(connectionStableTimer);clearInterval(heartbeatTimer);clearInterval(clockSampleTimer);cancelAnimationFrame(syncFrame);stopTrackSource();if(audioContext?.state==='running')void audioContext.suspend();updateShowAmbient(null);endedSocket?.close(1000,'Show ended');localPlan=null;currentState=null;returnToHostSetup();await loadAccountShows().catch(()=>{});toast('Your show has been ended.')}catch(error){toast(error.message)}finally{button.disabled=false}});$('#new-show').addEventListener('click',()=>{clearOperatorSession();location.reload()});
-if(localUiPreview){finishHostLoginIntro();showLocalUiPreview()}else if(new URLSearchParams(location.search).get('auth')==='error'){finishHostLoginIntro();location.replace('/login?auth=error')}else refreshAccount().then(authenticated=>{if(authenticated)void restoreOperatorSession()});
+if(localUiPreview){
+  const startup=document.querySelector('#lightsync-startup');
+  if(startup)startup.hidden=true;
+  showLocalUiPreview();
+}else if(new URLSearchParams(location.search).get('auth')==='error'){
+  location.replace('/login?auth=error');
+}else{
+  void runStartupSequence({
+    minimumMs:650,
+    assetPaths:['/assets/operator.js?v=operator-ui-motion-16','/assets/controller-workspace.js?v=workspace-account-settings-1','/assets/startup-screen.js','/assets/managed-auth.js','/assets/auth-session.js','/assets/ui-motion.js','/assets/styles.css?v=ui-motion-19'],
+    authCheck:refreshAccount,
+  }).then(result=>{
+    if(result.ok&&result.value)void restoreOperatorSession();
+  });
+}
 
 for(const [selector,name] of [['#preview-track','play'],['#build-cues','sparkles'],['#add-cue','plus'],['#clear-cues','trash'],['#save-show','save'],['#delete-show','trash']]){const button=$(selector);if(button&&!button.querySelector('.ui-icon'))button.insertAdjacentHTML('afterbegin',lucide(name,14))}
 for(const [step,name] of [['audience','users'],['show','sliders'],['effects','sparkles'],['live','radio']]){const button=$(`.desk-step[data-step="${step}"]`);if(button&&!button.querySelector('.ui-icon'))button.insertAdjacentHTML('afterbegin',lucide(name,17))}
